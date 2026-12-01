@@ -99,3 +99,12 @@ def test_notify_defense_line_sends_flex_first(monkeypatch):
     assert sent[0] == "flex", "首響應為 Flex"
     assert all(t == "flex" for t in sent[1:]), "三連響後續短訊息 2026-11-20 起也改 Flex"
     assert res["format"] == "flex" and res["burst"] == len(sent) - 1
+
+
+def test_flex_shows_prereg_fuse2_line_on_top():
+    """2026-12-01 使用者拍板 3A：防守卡在階梯前顯示保險絲②當場讀值；不給就不顯示（舊行為不變）。"""
+    line = "PREREG 保險絲②：非週期地板 $20,000 vs 四季論 $10,000，分歧 100%（>30% 亮）→ 🔴 亮：防守一律不注資"
+    t = _texts(build_defense_flex(ALERT_PRICE_LOW - 1, now_str="TEST", fuse_line=line))
+    assert line in t
+    assert t.index(line) < t.index(next(x for x in t if x and x.startswith("📋 防守階梯")))
+    assert not any("保險絲②" in (x or "") for x in _texts(build_defense_flex(ALERT_PRICE_LOW - 1, now_str="TEST")))

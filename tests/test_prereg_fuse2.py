@@ -27,6 +27,23 @@ def test_fuse2_boundary_30pct_not_lit():
     assert prereg_fuse2([_e("balanced", 6_000)], 10_000.0)["lit"] is True
 
 
+def test_fuse2_denominator_takes_larger_divergence():
+    """2026-12-01 使用者拍板 2B：分母取 min(非週期, 四季論)＝兩種分歧取較大者。
+    非週期 7,600 vs 四季論 10,000：÷四季論 24% 不亮，÷非週期 31.6% 亮 → 取大者＝亮。"""
+    r = prereg_fuse2([_e("balanced", 7_600)], 10_000.0)
+    assert abs(r["divergence"] - 2_400 / 7_600) < 1e-12 and r["lit"] is True
+    # 非週期 7,700：÷非週期 29.9% 也不到 → 不亮
+    assert prereg_fuse2([_e("balanced", 7_700)], 10_000.0)["lit"] is False
+
+
+def test_fuse2_text_and_defense_card_line():
+    from core.bottom_floors import fuse2_text
+    assert "無法判定" in fuse2_text(None)
+    lit = fuse2_text({"non_cycle": 20_000.0, "season": 10_000.0, "divergence": 1.0, "lit": True})
+    assert "亮：防守一律不注資" in lit and "100%" in lit
+    assert "未亮" in fuse2_text({"non_cycle": 11_000.0, "season": 10_000.0, "divergence": 0.1, "lit": False})
+
+
 def test_fuse2_missing_inputs_return_none():
     assert prereg_fuse2([_e("realized", 20_000)], None) is None
     assert prereg_fuse2([_e("power_law", 20_000)], 10_000.0) is None

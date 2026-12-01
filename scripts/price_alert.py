@@ -145,6 +145,20 @@ def fetch_btc_price() -> float | None:
         return None
 
 
+def _fuse2_line_live() -> str:
+    """防守事件當下算一次 PREREG 保險絲②（2026-12-01 使用者拍板 3A）。
+
+    price_alert 與日報的 state 各自獨立，所以不讀日報結果、當場取數；任何失敗都回「無法判定」，
+    絕不擋防守推播（防守警報寧可少一行也不可丟失）。"""
+    try:
+        from core.bottom_floors import fuse2_text
+        from scripts.daily_line_notify import get_decision_data
+        be = (get_decision_data() or {}).get("bottom_eval") or {}
+        return fuse2_text(be.get("prereg_fuse2"))
+    except Exception as e:  # noqa: BLE001
+        return f"PREREG 保險絲②：無法判定（取數失敗 {type(e).__name__}）"
+
+
 def main() -> None:
     price = fetch_btc_price()
     if price is None:
@@ -164,7 +178,7 @@ def main() -> None:
             print(f"🛡️  防守事件：BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，發送防守警報（三連響）")
             # 以 LINE 為準：只有 Telegram 送到也算失敗——維持武裝、下一小時整組重送
             # （重複一則 Telegram 的代價遠小於全量防守訊息遺失）
-            if (notify_defense_line(price) or {}).get("line"):
+            if (notify_defense_line(price, fuse_line=_fuse2_line_live()) or {}).get("line"):
                 state["last_defense_date"] = today
                 state["armed_defense"] = False  # 解除武裝：全量警報只推一次，後續走決策窗提醒
                 state["defense_event_start"] = _now().isoformat(timespec="seconds")

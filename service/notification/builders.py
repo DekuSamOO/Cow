@@ -720,18 +720,11 @@ def _build_bottom_eval_box(s):
         sub = f"{rng}依據 {basis}" + (f"｜多錨中位數 ${ens:,.0f}" if ens else "")
         header.append({"type": "text", "text": sub, "color": "#888888", "size": "xxs", "margin": "xs", "wrap": True})
         # PREREG 事前保險絲第二條（2026-12-01）：亮＝防守決策卡一律走「不防守」
-        f2 = be.get("prereg_fuse2")
-        if not f2:   # 缺值不得靜默（finance-calc-reviewer 2026-12-01）
-            header.append({"type": "text", "text": "PREREG 保險絲②：無法判定（四季論或非週期錨缺值）",
-                           "color": "#888888", "size": "xxs", "margin": "xs", "wrap": True})
-        else:
-            header.append({
-                "type": "text",
-                "text": (f"PREREG 保險絲②：非週期地板 ${f2['non_cycle']:,.0f} vs 四季論 ${f2['season']:,.0f}，"
-                         f"分歧 {f2['divergence'] * 100:.0f}%（>30% 亮）→ "
-                         + ("🔴 亮：防守一律不注資" if f2["lit"] else "未亮")),
-                "color": "#C0392B" if f2["lit"] else "#888888", "size": "xxs", "margin": "xs", "wrap": True,
-            })
+        from core.bottom_floors import fuse2_text
+        f2 = be.get("prereg_fuse2")   # 缺值也印一行「無法判定」，不靜默（finance-calc-reviewer 2026-12-01）
+        header.append({"type": "text", "text": fuse2_text(f2),
+                       "color": "#C0392B" if (f2 and f2["lit"]) else "#888888",
+                       "size": "xxs", "margin": "xs", "wrap": True})
 
         # ── P-2（2026-09-02 拍板 B 案）：observe 時標注四季論處於觀察期 ──────
         # `compute_all_bottom_estimates()` 直接呼叫 `project_bear_bottom()`，
@@ -1000,7 +993,7 @@ def _defense_stage_box(i, trig, action, add_btc, liq_after, note, hit):
             "contents": contents}
 
 
-def build_defense_flex(price, now_str=None):
+def build_defense_flex(price, now_str=None, fuse_line=None):
     """防守警報 LINE Flex（2026-11-13；取代純文字首響，文字版 build_defense_message 仍供 Telegram／測試）。
 
     數字一律由 config.DEFENSE_LADDER／ALERT_PRICE_LOW／DEFENSE_DECISION_CARD 動態組裝，
@@ -1020,6 +1013,11 @@ def build_defense_flex(price, now_str=None):
         ]},
         {"type": "text", "text": f"已觸及 {n_hit}／{len(DEFENSE_LADDER)} 階", "size": "xs",
          "color": "#888888", "align": "end"},
+    ]
+    if fuse_line:   # PREREG 保險絲②當場讀值（2026-12-01 使用者拍板 3A）：亮＝一律不注資，放最上面
+        body.append({"type": "text", "text": fuse_line, "size": "sm", "weight": "bold", "wrap": True,
+                     "color": _DEFENSE_RED if "亮：" in fuse_line else "#555555", "margin": "md"})
+    body += [
         {"type": "separator", "margin": "md"},
         {"type": "text", "text": "📋 防守階梯（依序累加，強平為注資後估算）", "weight": "bold",
          "size": "sm", "color": "#2C3E50", "margin": "md", "wrap": True},

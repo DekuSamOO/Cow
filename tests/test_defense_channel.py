@@ -92,7 +92,9 @@ def patched(pa, tmp_path, monkeypatch):
     monkeypatch.setattr(pa, "SEND_FAILURE_MARKER", str(tmp_path / "line_send_failures.txt"))
     # 回傳形狀同 facade.notify_defense_line；首響以 'line' 判定送達（2026-11-20 起會看回傳值）
     monkeypatch.setattr(pa, "notify_defense_line",
-                        lambda p: sent["full"].append(p) or {"line": True})
+                        lambda p, **kw: sent["full"].append(p) or {"line": True})
+    # 保險絲②當場取數會連網：測試一律替身（2026-12-01）
+    monkeypatch.setattr(pa, "_fuse2_line_live", lambda: "PREREG 保險絲②：測試替身")
     monkeypatch.setattr(pa, "notify_defense_reminder",
                         lambda p, h, n: sent["reminder"].append((p, round(h, 1), n)) or True)
     monkeypatch.setattr(pa, "notify_defense_window_close", lambda p: sent["close"].append(p) or True)
@@ -255,13 +257,13 @@ def test_full_alert_failure_stays_armed_and_retries(patched, monkeypatch):
     pa, state_file, sent, clock, t0 = patched
     low = pa.ALERT_PRICE_LOW
     monkeypatch.setattr(pa, "notify_defense_line",
-                        lambda p: sent["full"].append(p) or {"line": False, "telegram": True})
+                        lambda p, **kw: sent["full"].append(p) or {"line": False, "telegram": True})
     _run_at(pa, monkeypatch, low - 100, clock, t0)
     st = json.loads(state_file.read_text())
     assert st.get("armed_defense", True) is True, "首響沒送到 LINE 卻解除武裝＝全量防守訊息永久遺失"
     assert "defense_event_start" not in st and not st.get("last_defense_date")
     monkeypatch.setattr(pa, "notify_defense_line",
-                        lambda p: sent["full"].append(p) or {"line": True})
+                        lambda p, **kw: sent["full"].append(p) or {"line": True})
     _run_at(pa, monkeypatch, low - 100, clock, t0 + timedelta(hours=1))
     assert len(sent["full"]) == 2, "LINE 恢復後下一小時必須重送全量警報"
     assert json.loads(state_file.read_text())["armed_defense"] is False
@@ -284,7 +286,7 @@ def test_reminder_and_close_failure_do_not_advance(patched, monkeypatch):
 
 def test_send_failure_marker_only_on_actions(patched, monkeypatch, tmp_path):
     pa, state_file, sent, clock, t0 = patched
-    monkeypatch.setattr(pa, "notify_defense_line", lambda p: {"line": False})
+    monkeypatch.setattr(pa, "notify_defense_line", lambda p, **kw: {"line": False})
     marker = tmp_path / "line_send_failures.txt"
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     _run_at(pa, monkeypatch, pa.ALERT_PRICE_LOW - 100, clock, t0)

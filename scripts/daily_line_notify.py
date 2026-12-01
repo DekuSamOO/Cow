@@ -1364,7 +1364,11 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
     if _lag is not None and _lag > 1:
         return   # 資料缺值告警由 D3／升槓桿哨兵負責
     state = _load_escape_state()
-    hits = grid_top_hits(data.get("close_closed"), tops, state.get("grid_top_notified"))
+    # 關單後從 GRID_TOPS 刪掉的台不再算「已推過」（同名重開時會再推；2026-12-01 審查）。
+    # 不單獨存檔：只在推播成功時連同新紀錄一起寫，避開狀態鏈斷時覆寫 state。
+    _live = {t[0] for t in tops}
+    _done = [n for n in (state.get("grid_top_notified") or ()) if n in _live]
+    hits = grid_top_hits(data.get("close_closed"), tops, _done)
     if not hits:
         print(f"OK 網格破頂檢查點：{len(tops)} 台皆未破頂。")
         return
@@ -1384,7 +1388,7 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
     except Exception as e:
         print(f"X 網格破頂推播失敗: {e}")
         return
-    state["grid_top_notified"] = sorted(set(state.get("grid_top_notified") or ()) | {h[0] for h in hits})
+    state["grid_top_notified"] = sorted(set(_done) | {h[0] for h in hits})
     _save_escape_state(state)
     print(f"! 網格破頂檢查點已推播：{[h[0] for h in hits]}")
 

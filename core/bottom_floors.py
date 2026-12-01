@@ -54,8 +54,9 @@ def _weighted_median(pairs):
 
 # PREREG-season-falsification〈否證條件〉事前保險絲第二條（07-06 凍結）：
 # 「ensemble 內非週期類地板（礦工成本、鏈上成本基礎）與四季論外插分歧 > 30%」→ 決策卡一律走不防守。
-# 2026-12-01 實作：非週期類＝礦工電費／礦工隱含底／Realized／Balanced／CVDD，取可靠度加權中位數；
-# 分歧＝|非週期 − 四季論| ÷ 四季論（以較低的四季論當分母＝較容易亮，偏「不防守」那側，與 PREREG 精神同向）。
+# 2026-12-01 實作詮釋（使用者拍板 1A／2B，PREREG-season-falsification 附註）：
+#   非週期類＝礦工電費／礦工隱含底／Realized／Balanced／CVDD，取可靠度加權中位數（群組讀法）；
+#   分歧＝|非週期 − 四季論| ÷ min(非週期, 四季論)＝兩種分母取較大的分歧（較容易亮＝偏「不防守」，與 PREREG 同向）。
 FUSE2_KEYS = ("miner_elec", "miner_implied", "realized", "balanced", "cvdd")
 FUSE2_THRESHOLD = 0.30
 
@@ -68,9 +69,18 @@ def prereg_fuse2(estimates, season_mid):
     nc = _weighted_median(pairs)
     if not nc:
         return None
-    div = abs(nc - season_mid) / season_mid
+    div = abs(nc - season_mid) / min(nc, season_mid)
     return {"non_cycle": float(nc), "season": float(season_mid), "divergence": div,
             "lit": div > FUSE2_THRESHOLD, "n": len(pairs)}
+
+
+def fuse2_text(f2):
+    """保險絲②一行文案（日報熊底卡與防守決策卡共用）；f2 為 None＝無法判定，不得靜默。"""
+    if not f2:
+        return "PREREG 保險絲②：無法判定（四季論或非週期錨缺值）"
+    return (f"PREREG 保險絲②：非週期地板 ${f2['non_cycle']:,.0f} vs 四季論 ${f2['season']:,.0f}，"
+            f"分歧 {f2['divergence'] * 100:.0f}%（>30% 亮）→ "
+            + ("🔴 亮：防守一律不注資" if f2["lit"] else "未亮"))
 
 
 def _powerlaw_median(days: float) -> float:

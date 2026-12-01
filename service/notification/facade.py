@@ -293,7 +293,7 @@ def _send_defense_text(text: str, kind: str = "defense") -> bool:
     return _core._send_defense_line_message([{"type": "text", "text": text}])
 
 
-def notify_defense_line(price: float) -> dict:
+def notify_defense_line(price: float, fuse_line: str = None) -> dict:
     """
     BTC 跌至防守線（config.ALERT_PRICE_LOW = 防守第 1 階觸發價）推播 —
     1 BTC ROAD 防守事件。文案見 build_defense_message（config.DEFENSE_LADDER 單一來源）。
@@ -309,10 +309,13 @@ def notify_defense_line(price: float) -> dict:
     result = {'line': False, 'telegram': False, 'burst': 0, 'format': None}
     import config as _config
     text = build_defense_message(price)
+    if fuse_line:   # PREREG 保險絲②當場讀值（2026-12-01），文字版放第二行
+        _tl = text.splitlines()
+        text = chr(10).join(_tl[:1] + [fuse_line] + _tl[1:])
 
     try:
         from service.notification.builders import build_defense_flex
-        flex = build_defense_flex(price)
+        flex = build_defense_flex(price, fuse_line=fuse_line)
         result['line'] = _core._send_defense_line_message([flex])
         result['format'] = 'flex' if result['line'] else None
     except Exception as e:  # noqa: BLE001 — 任何建構錯誤都退回文字，不讓警報斷掉
