@@ -427,6 +427,34 @@ LATE_BATCH_LEVERAGE = ("2.5X", 0.714)
 EARLY_BATCH_LEVERAGE = ("2X", 0.667)
 
 
+def d3_flag_stale(confirmed, confirmed_date, cycle_ath_date):
+    """D3 已確認旗標是否屬於上一個週期（2026-12-01；H1 回測審查「實盤哨兵缺口」）。
+
+    旗標原本只有 F-6 誤報會清；D3 確認後若 cycle ATH 日期晚於確認日，代表已進下一輪週期，
+    舊旗標會讓情境一升槓桿哨兵整輪靜音。cycle ATH＝「當前減半日以後的最高收盤」，所以實際觸發條件是
+    「創新高，或已過下一次減半日」（減半當天 cycle ATH 日期重置）。日期非 ISO（如 'N/A'）一律回 False。
+    """
+    if not confirmed or not confirmed_date or not cycle_ath_date:
+        return False
+    a, c = str(cycle_ath_date)[:10], str(confirmed_date)[:10]
+    if len(a) != 10 or len(c) != 10 or a[4] != '-' or c[4] != '-':
+        return False
+    return a > c
+
+
+def grid_top_hits(close, grid_tops, notified):
+    """網格破頂檢查點（2026-12-01；SOP〈二、日常 SOP〉「網格破頂檢查點」、Cow LEDGER-hypothesis H-2）。
+
+    grid_tops＝[(名稱, 區間上限, App 強平價), ...]；收完日線收盤 > 上限、且還沒推過的台回傳清單。
+    只提醒「記下強平價、下一輪頂確認時叫 taian 算」，不自動出場（H-1 已否決 A＋B）。
+    """
+    if close is None:
+        return []
+    done = set(notified or ())
+    return [(n, float(u), float(l)) for n, u, l in (grid_tops or ())
+            if n not in done and float(close) > float(u)]
+
+
 def batch_leverage(batch):
     """第 batch 批的槓桿與強平粗估倍數（純函數供測試）。"""
     return LATE_BATCH_LEVERAGE if int(batch) >= LATE_BATCH_FROM else EARLY_BATCH_LEVERAGE

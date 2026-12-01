@@ -719,6 +719,19 @@ def _build_bottom_eval_box(s):
         rng = f"區間 ${fld:,.0f}~${fls:,.0f}｜" if (fld and fls) else ""
         sub = f"{rng}依據 {basis}" + (f"｜多錨中位數 ${ens:,.0f}" if ens else "")
         header.append({"type": "text", "text": sub, "color": "#888888", "size": "xxs", "margin": "xs", "wrap": True})
+        # PREREG 事前保險絲第二條（2026-12-01）：亮＝防守決策卡一律走「不防守」
+        f2 = be.get("prereg_fuse2")
+        if not f2:   # 缺值不得靜默（finance-calc-reviewer 2026-12-01）
+            header.append({"type": "text", "text": "PREREG 保險絲②：無法判定（四季論或非週期錨缺值）",
+                           "color": "#888888", "size": "xxs", "margin": "xs", "wrap": True})
+        else:
+            header.append({
+                "type": "text",
+                "text": (f"PREREG 保險絲②：非週期地板 ${f2['non_cycle']:,.0f} vs 四季論 ${f2['season']:,.0f}，"
+                         f"分歧 {f2['divergence'] * 100:.0f}%（>30% 亮）→ "
+                         + ("🔴 亮：防守一律不注資" if f2["lit"] else "未亮")),
+                "color": "#C0392B" if f2["lit"] else "#888888", "size": "xxs", "margin": "xs", "wrap": True,
+            })
 
         # ── P-2（2026-09-02 拍板 B 案）：observe 時標注四季論處於觀察期 ──────
         # `compute_all_bottom_estimates()` 直接呼叫 `project_bear_bottom()`，

@@ -950,6 +950,19 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
         return
     _clear_data_gap_flag("leverage", dry_run=dry_run)
 
+    # 新週期重置（2026-12-01）：D3 確認後 cycle ATH 換新＝已進下一輪，舊旗標不得讓本輪哨兵靜音。
+    from core.leverage_window import d3_flag_stale
+    _st0 = _load_escape_state()
+    if d3_flag_stale(_st0.get("d3_confirmed"), _st0.get("d3_confirmed_date"), data.get("cycle_ath_date")):
+        if dry_run:
+            print(f"[dry-run] D3 旗標屬上一週期（確認 {_st0.get('d3_confirmed_date')} < 新週期起點（新高或減半） "
+                  f"{data.get('cycle_ath_date')}），會清除（未存檔）")
+        else:
+            for k in ("d3_confirmed", "d3_confirmed_date", "d3_confirmed_low"):
+                _st0.pop(k, None)
+            _save_escape_state(_st0)
+            print(f"! D3 旗標屬上一週期（新週期起點＝新高或減半 {data.get('cycle_ath_date')}），已清除。")
+
     # 情境一／二互斥（2026-11-20，余力 D 紅隊 D2 No.6）：D3 熊底已確認＝已進情境二，
     # 升槓桿窗口只顯示、不再推批次（剩餘 B 依 SOP 併入情境二 F-2 網格）。
     if _load_escape_state().get("d3_confirmed"):
@@ -1336,6 +1349,46 @@ def maybe_send_grid_floor_shift_alert(data: dict, dry_run: bool = False) -> None
     print(f"! 網格下限下移推播已發送：${float(prev):,.0f} -> ${floor:,.0f}。")
 
 
+def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
+    """網格破頂檢查點（2026-12-01）：任一台收完日線收盤 > 區間上限 → 推一次「記下強平價」。
+
+    破頂後網格是零部位、不會再賺，但保證金仍在，下一輪熊市跌破這個強平價會全損（H-2 尾端風險）。
+    每台只推一次（state grid_top_notified）；資料落後不判定。
+    """
+    from config import load_grid_tops
+    from core.leverage_window import grid_top_hits
+    tops = load_grid_tops()
+    if not tops:
+        return
+    _lag = _closed_lag_days(data.get("close_closed_date"))
+    if _lag is not None and _lag > 1:
+        return   # 資料缺值告警由 D3／升槓桿哨兵負責
+    state = _load_escape_state()
+    hits = grid_top_hits(data.get("close_closed"), tops, state.get("grid_top_notified"))
+    if not hits:
+        print(f"OK 網格破頂檢查點：{len(tops)} 台皆未破頂。")
+        return
+    if _state_chain_broken("網格破頂", dry_run=dry_run):
+        return
+    lines = ["[網格破頂檢查點] 收完日線收盤破區間上限",
+             f"收盤 ${float(data.get('close_closed')):,.0f}（{data.get('close_closed_date')}）", ""]
+    for n, u, l in hits:
+        lines.append(f"{n}：上限 ${u:,.0f}，記下 App 強平價（約 ${l:,.0f}）")
+    lines += ["", "破頂後網格是零部位，但保證金還在；下一輪熊市跌破上面的強平價會全損。",
+              "照 SOP〈網格破頂檢查點〉：記下強平價 → 下一輪頂確認時叫 taian 算要跌多少才會碰到。只提醒、不自動出場。"]
+    if dry_run:
+        print("[dry-run] " + lines[0] + "（未發送）")
+        return
+    try:
+        send_line_message({"type": "text", "text": "\n".join(lines)})
+    except Exception as e:
+        print(f"X 網格破頂推播失敗: {e}")
+        return
+    state["grid_top_notified"] = sorted(set(state.get("grid_top_notified") or ()) | {h[0] for h in hits})
+    _save_escape_state(state)
+    print(f"! 網格破頂檢查點已推播：{[h[0] for h in hits]}")
+
+
 def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     """D3 網格緩衝觸發哨兵（2026-08-26 立；`1a BTC部位SOP.md` 情境二 F-2）。
 
@@ -1665,6 +1718,8 @@ if __name__ == "__main__":
     maybe_send_bear_bottom_confirm_alert(data)
     # 本波低點跌破整數關卡 → 下一批／D3 網格下限參考下移（2026-11-20）
     maybe_send_grid_floor_shift_alert(data)
+    # 網格破頂檢查點：收盤破任一台上限 → 推一次「記下強平價」（2026-12-01，SOP／H-2）
+    maybe_send_grid_top_alert(data)
     # D3 網格開單後的強平緩衝監控（2026-08-26；無活躍網格時整段略過）
     maybe_send_d3_grid_buffer_alert(data)
     # 套保建倉哨兵：2026-10-05 停用（使用者指示「短期不會再開套保機器人，關閉相關通知跟哨兵」）。

@@ -153,6 +153,23 @@ def _load_defense_config():
     return _defense_cache
 
 
+def load_grid_tops() -> tuple:
+    """網格破頂檢查點的 [(名稱, 上限, App 強平價), ...]（2026-12-01）。
+
+    可選：DEFENSE_CONFIG_JSON 的 "grid_tops" 鍵，或 config_private.GRID_TOPS；兩者都缺＝空表、哨兵略過
+    （純提醒功能，不 fail-loud）。不進防守指紋：它不影響防守階梯與警報價。
+    """
+    blob = os.getenv("DEFENSE_CONFIG_JSON")
+    if blob:
+        import json as _json
+        return tuple(tuple(r) for r in (_json.loads(blob).get("grid_tops") or ()))
+    try:
+        import config_private as _cp
+    except ImportError:
+        return ()
+    return tuple(tuple(r) for r in getattr(_cp, "GRID_TOPS", ()))
+
+
 def __getattr__(name):
     if name in _DEFENSE_ATTRS:
         alp, dl, ddc, d3glp = _load_defense_config()

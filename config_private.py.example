@@ -73,3 +73,9 @@ POSITION_USD: float = 10_000.0
 
 # D3 網格緩衝哨兵（可選；None／刪除本段＝無活躍 D3 網格，哨兵略過）。範例假數字。
 D3_GRID_LIQ_PRICE: float = 99_999.0
+
+# 網格破頂檢查點（可選，2026-12-01）：(名稱, 區間上限, App 強平價)。範例假數字。
+# secret 端為 DEFENSE_CONFIG_JSON 的 "grid_tops" 鍵：[["No.X", 99999.0, 88888.0]]；缺＝哨兵略過，不進防守指紋。
+GRID_TOPS: tuple = (
+    ("No.X", 99_999.0, 88_888.0),
+)

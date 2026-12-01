@@ -482,6 +482,27 @@ def test_batch_plan_lines():
     assert "本波低點資料缺" in gap and "網格上限" not in gap
 
 
+def test_grid_top_hits():
+    """2026-12-01 網格破頂檢查點：收盤 > 上限才算（等於不算）；推過的台不重推；收盤缺值回空。"""
+    from core.leverage_window import grid_top_hits
+    tops = (("No.X", 99_999.0, 11_111.0), ("No.Y", 88_888.0, 22_222.0))
+    assert grid_top_hits(88_888.0, tops, []) == []
+    assert grid_top_hits(90_000.0, tops, []) == [("No.Y", 88_888.0, 22_222.0)]
+    assert grid_top_hits(100_000.0, tops, ["No.Y"]) == [("No.X", 99_999.0, 11_111.0)]
+    assert grid_top_hits(None, tops, []) == [] and grid_top_hits(100_000.0, (), []) == []
+
+
+def test_d3_flag_stale_new_cycle():
+    """2026-12-01：D3 確認後 cycle ATH 換新＝舊旗標屬上一週期；同日、較早、缺值、'N/A' 都不算。"""
+    from core.leverage_window import d3_flag_stale
+    assert d3_flag_stale(True, "2027-03-01", "2029-10-05") is True
+    assert d3_flag_stale(True, "2027-03-01", "2027-03-01") is False
+    assert d3_flag_stale(True, "2027-03-01", "2025-10-06") is False
+    assert d3_flag_stale(False, "2027-03-01", "2029-10-05") is False
+    assert d3_flag_stale(True, None, "2029-10-05") is False
+    assert d3_flag_stale(True, "2027-03-01", "N/A") is False
+
+
 def test_batch_plan_lines_leverage_and_martin_deadline():
     """2026-12-01 拍板：第 4 批起 2.5X（PREREG-H4）；剩 2 批時兩台馬丁全平（SOP 步驟 3）。"""
     from core.leverage_window import batch_plan_lines, batch_leverage

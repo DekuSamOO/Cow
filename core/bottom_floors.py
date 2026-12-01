@@ -52,6 +52,27 @@ def _weighted_median(pairs):
     return pairs[-1][0]
 
 
+# PREREG-season-falsification〈否證條件〉事前保險絲第二條（07-06 凍結）：
+# 「ensemble 內非週期類地板（礦工成本、鏈上成本基礎）與四季論外插分歧 > 30%」→ 決策卡一律走不防守。
+# 2026-12-01 實作：非週期類＝礦工電費／礦工隱含底／Realized／Balanced／CVDD，取可靠度加權中位數；
+# 分歧＝|非週期 − 四季論| ÷ 四季論（以較低的四季論當分母＝較容易亮，偏「不防守」那側，與 PREREG 精神同向）。
+FUSE2_KEYS = ("miner_elec", "miner_implied", "realized", "balanced", "cvdd")
+FUSE2_THRESHOLD = 0.30
+
+
+def prereg_fuse2(estimates, season_mid):
+    """回傳 {'non_cycle', 'season', 'divergence', 'lit', 'n'}；四季論或非週期錨缺值 → None（不判定，不當沒亮）。"""
+    if not season_mid or season_mid <= 0:
+        return None
+    pairs = [(e["value"], e["reliability"]) for e in (estimates or []) if e.get("key") in FUSE2_KEYS]
+    nc = _weighted_median(pairs)
+    if not nc:
+        return None
+    div = abs(nc - season_mid) / season_mid
+    return {"non_cycle": float(nc), "season": float(season_mid), "divergence": div,
+            "lit": div > FUSE2_THRESHOLD, "n": len(pairs)}
+
+
 def _powerlaw_median(days: float) -> float:
     return 10 ** (-17.01467 + 5.84 * math.log10(max(days, 1)))
 
@@ -213,7 +234,10 @@ def compute_all_bottom_estimates(
         [(e["value"], e["reliability"]) for e in estimates if e["key"] != "miner_allin"]
     )
 
+    fuse2 = prereg_fuse2(estimates, season_mid)
+
     return {
+        "prereg_fuse2":    fuse2,
         "current_price":   current_price,
         "asof":            oc.get("asof"),
         "season_bottom":   season,
