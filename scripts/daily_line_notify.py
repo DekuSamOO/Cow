@@ -1022,7 +1022,6 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
             f"[第 {batch}/{n} 批] 升槓桿窗口",
             f"AHR999 {ahr:.3f}｜距 ATH {dath} 天｜BTC ${price:,.0f}",
             f"累計訊號日 {sig}（窗口自 {state.get('lev_window_start')} 開啟；期間關窗不重置）",
-            "配置同前：2X 無額外保證金，強平 = 開單價 x 0.667",
             "",
             *_plan(batch),
         ]):

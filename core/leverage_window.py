@@ -405,12 +405,31 @@ def batch_plan_lines(low, batch, n, round_usd, grid_step, grid_count):
                      "規則一；實際由你自訂）")
         lines.append(f"網格上限 ${upper:,.0f}（參考{grid_upper_label(grid_step, grid_count)}，"
                      f"{int(grid_count)} 格＝{int(grid_count) - 1} 個間距，等比）")
+    lev, mult = batch_leverage(batch)
+    lines.insert(1, f"槓桿 {lev} 無額外保證金，強平粗估＝開單價 x {mult}（開單後以 App 為準）")
+    if remaining == 2:
+        lines.append("馬丁：本批＝剩 2 批，兩台馬丁全平（SOP 步驟 3 最晚點，不論盈虧）")
+    elif remaining > 2:
+        lines.append("馬丁：現貨不夠開滿這批 -> 先平馬1 補缺口（SOP 步驟 3）；夠就可再延後")
+    else:
+        lines.append("馬丁：照 SOP 步驟 3 應已在剩 2 批時全平；還沒平就現在全平")
     lines += [
-        "馬丁：這批要不要平由你決定（可再延後）。平了 -> BTC 併入剩餘 B，",
-        "  並把 Cow 防守階梯的該馬丁那一階拿掉、更新 secret、跑指紋驗證（SOP 步驟 6）",
+        "  平了 -> BTC 併入剩餘 B，並把 Cow 防守階梯的該馬丁那一階拿掉、更新 secret、跑指紋驗證（SOP 步驟 6）",
         "開單後：讀 App 實際強平價；比現行防守那台更高 -> 改 LIQ_BASE 與階梯",
     ]
     return lines
+
+
+# 2026-12-01 使用者拍板（Cow PREREG-H4、LEDGER-hypothesis H-4）：情境一第 4 批起改 2.5X。
+# 強平粗估沿用 2X 的名義式 L/(L+1)（2X＝0.667）→ 2.5X＝0.714；只是數量級，開單後以 App 為準。
+LATE_BATCH_FROM = 4
+LATE_BATCH_LEVERAGE = ("2.5X", 0.714)
+EARLY_BATCH_LEVERAGE = ("2X", 0.667)
+
+
+def batch_leverage(batch):
+    """第 batch 批的槓桿與強平粗估倍數（純函數供測試）。"""
+    return LATE_BATCH_LEVERAGE if int(batch) >= LATE_BATCH_FROM else EARLY_BATCH_LEVERAGE
 
 
 def d3_grid_plan(lower_bound, open_price, grid_step, grid_count, liq_mult):
