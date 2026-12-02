@@ -55,16 +55,21 @@ def test_transient_failures_capped_then_back(monkeypatch):
 
 def test_transient_wait_honors_quit_key(monkeypatch):
     m = _mk_monitor()
-    monkeypatch.setattr(m, "_fetch", lambda: None)   # 資料不足路徑
+    # 2026-12-02 起「無例外的資料不足」直接回選單（No.11），重試等待只剩例外路徑會走到
+    monkeypatch.setattr(m, "_fetch", lambda: (_ for _ in ()).throw(ValueError("timeout")))
     monkeypatch.setattr(watcher, "interruptible_wait", lambda s, nav=False: "quit")
     assert m.run() == "quit"    # 重試等待期間按 q 立即結束
 
 
-def test_insufficient_data_counts_as_transient(monkeypatch):
+def test_insufficient_data_returns_back_without_retry(monkeypatch):
+    """<50 根且沒有例外＝新股歷史不足，確定性結果 → 直接回選單，不白等 2×10 秒重打（No.11）。
+    （2026-12-02 前此測試名為 test_insufficient_data_counts_as_transient，斷言舊行為「算暫時性」。）"""
     m = _mk_monitor()
     monkeypatch.setattr(m, "_fetch", lambda: _df(10))   # <50 根
-    monkeypatch.setattr(watcher, "interruptible_wait", lambda s, nav=False: None)
+    waits = []
+    monkeypatch.setattr(watcher, "interruptible_wait", lambda s, nav=False: waits.append(s))
     assert m.run() == "back"
+    assert waits == []
 
 
 # ── W-2：每小時刷新失敗且有快取 → 沿用舊快取＋標註＋5 分後再試 ──────────────
@@ -73,14 +78,15 @@ def test_refresh_failure_falls_back_to_cache(monkeypatch):
     m = _mk_monitor()
     cache = _df()
     m._daily_cache = cache
-    m._daily_ts = time.time() - m.DAILY_REFRESH_SEC - 100   # 已過期 → 會嘗試刷新
+    m._daily_fetched_at = time.time() - m.DAILY_REFRESH_SEC - 100   # 快取已舊 61 分
+    m._next_daily_refresh_at = 0.0                                  # 已屆期 → 會嘗試刷新
     monkeypatch.setattr(watcher, "fetch_ohlc",
                         lambda *a, **k: (_ for _ in ()).throw(ConnectionError("Yahoo 503")))
     out = m._fetch()
     assert out is cache                                     # 退回舊快取，畫面不全滅
     assert m._stale_note and "沿用" in m._stale_note
     # 下次重試排在 RETRY_REFRESH_SEC（±10s 容差）後，而非每 60s 硬撞故障源
-    next_retry = m.DAILY_REFRESH_SEC - (time.time() - m._daily_ts)
+    next_retry = m._next_daily_refresh_at - time.time()
     assert abs(next_retry - m.RETRY_REFRESH_SEC) < 10
 
 
@@ -95,7 +101,7 @@ def test_refresh_failure_without_cache_reraises(monkeypatch):
 def test_successful_refresh_clears_stale_note(monkeypatch):
     m = _mk_monitor()
     m._stale_note = "舊標註"
-    m._daily_cache, m._daily_ts = _df(), 0.0                # 過期 → 觸發刷新
+    m._daily_cache, m._next_daily_refresh_at = _df(), 0.0   # 屆期 → 觸發刷新
     monkeypatch.setattr(watcher, "fetch_ohlc", lambda *a, **k: _df())
     monkeypatch.setattr(watcher, "calculate_technical_indicators", lambda df: df)
     m._fetch()
@@ -148,7 +154,7 @@ def test_chip_failure_keeps_previous_bundle(monkeypatch):
     monkeypatch.setattr(tw_chip, "get_shares_outstanding", lambda *a, **k: 1000)
     m._fetch()
     assert m._chip is stale and m._chip_err is None
-    m._daily_ts = 0.0                      # 逼出下一輪刷新
+    m._next_daily_refresh_at = 0.0         # 逼出下一輪刷新
     monkeypatch.setattr(tw_chip, "get_chip_bundle",
                         lambda *a, **k: (_ for _ in ()).throw(ConnectionError("斷線")))
     m._fetch()
@@ -160,7 +166,9 @@ def test_chip_success_clears_error_flag(monkeypatch):
     m, _ = _tw_monitor(monkeypatch)
     m._chip_err = "上一輪的錯"
     import service.tw_chip as tw_chip
-    monkeypatch.setattr(tw_chip, "get_chip_bundle", lambda *a, **k: {"as_of": "20260811"})
+    # 至少一源有值才算成功（四源全 None 的空殼視為失敗，見 test_watcher_review_fixes No.4）
+    monkeypatch.setattr(tw_chip, "get_chip_bundle",
+                        lambda *a, **k: {"as_of": "20260811", "valuation": {"pe": 13.0}})
     monkeypatch.setattr(tw_chip, "get_shares_outstanding", lambda *a, **k: 1000)
     m._fetch()
     assert m._chip_err is None

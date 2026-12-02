@@ -114,6 +114,10 @@ def load_plans(path: Optional[str] = None) -> Tuple[Dict[str, TradePlan], List[s
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         return {}, [f"watch_plan.json 解析失敗：{e}"]
+    # 合法 JSON 但頂層不是物件（誤寫成陣列 [...] 或 null）：舊版直接 data.items() 拋
+    # AttributeError，一路炸到 watcher 整頁停畫（2026-12-02 異族審查 No.10）。比照壞 JSON 收進 errors。
+    if not isinstance(data, dict):
+        return {}, [f"watch_plan.json 頂層須為物件 {{代號: 計畫}}（收到 {type(data).__name__}）"]
     plans, errors = {}, []
     for sym, raw in data.items():
         try:

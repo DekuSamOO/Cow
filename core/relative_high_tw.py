@@ -108,7 +108,9 @@ def vol_snapshot(df, *, window: int = VOL_WINDOW, ref_window: int = 60,
                  drop_last: bool = False) -> Optional[dict]:
     """量能顯示用快照（**純顯示，不參與計分**）——與 `vol_pctile` 共用 `_vol_series`
     與 `_vol_population`，畫面數字、母體筆數與計分分位不會漂移。回傳
-    `{ma, pctile, ratio, ref_window, n_pop}`，資料不足回 None。
+    `{ma, pctile, ratio, ref_window, n_pop, pop_start}`，資料不足回 None。
+    `pop_start` ＝母體首筆的 index（剔無量列＋rolling 暖機之後的第一天），供畫面標「母體＝X 起」；
+    不能拿 `df.index[0]` 代替——早年無量列與前 window-1 根不在母體裡（2026-12-02 異族審查 No.8）。
 
     存在理由：`pctile` 是「近 N 日均量在歷史的排名」，使用者卻自然會用「今日量 ÷ 近 N 日
     均量」去驗算它（2026-08-11 實際回報：219,571 ÷ 648,800 = 0.34「應該是 33 分位」）。
@@ -127,7 +129,8 @@ def vol_snapshot(df, *, window: int = VOL_WINDOW, ref_window: int = 60,
     if ma <= 0 or ref_ma <= 0:                # ma 即 pop.iloc[-1]，兼作分位的正值前提
         return None
     return {"ma": ma, "pctile": midrank_pctile(pop.to_numpy(dtype=float)),
-            "ratio": ma / ref_ma, "ref_window": ref_window, "n_pop": len(pop)}
+            "ratio": ma / ref_ma, "ref_window": ref_window, "n_pop": len(pop),
+            "pop_start": pop.index[0]}
 
 
 # W-7（2026-07-06）：升公開名 vol_pctile（watcher.py 曾直接 import 跨模組私名 _vol_pctile，

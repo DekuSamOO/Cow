@@ -5,11 +5,14 @@ watcher.py · 通用標的監控入口
 進入對應深度的監控儀表板：
 
   • BTC（BTCUSDT/BTC/…）   → 完整 BitcoinMonitor 雙向儀表板（逃頂五維＋抄底六維，原封不動）
-  • 其他幣對 / 美股 / 台股 → UniversalMonitor 通用儀表板（趨勢方向±100＋技術＋短線動能）
+  • 其他幣對（ETHUSDT…）   → 參數化 BitcoinMonitor（逃頂/抄底，停用 BTC 專屬維度，可得≤68/72）
+  • 台股（2330…）          → UniversalMonitor：趨勢方向＋籌碼逃頂/抄底＋三軸操作建議
+                              （籌碼源未就緒時退回通用軸）
+  • 美股 / 海外股          → UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能）
 
-為何非 BTC 標的看不到逃頂/抄底：那兩條量表近半維度吃加密永續（資金費率/OI）與 BTC 鏈上/
-減半週期（礦工成本/四季論/冪律），股票無對應資料、其他幣對也僅部分適用。本版「先做通用軸」，
-股票版逃頂/抄底（融資融券/法人/期權 IV）列為後續 Phase。
+為何美股/海外股看不到逃頂/抄底：加密那兩條量表近半維度吃永續（資金費率/OI）與 BTC 鏈上/
+減半週期，股票無對應資料；台股改用 TWSE/TPEx 籌碼/估值另建一套（core/relative_*_tw）。
+美股版逃頂/抄底曾以純 OHLCV 實作、回測近雜訊已撤下（C1，見 render 內註解）。
 
 通用軸資料源走 Yahoo v8 chart（service/ohlc_universal），與 Binance 無關，過公司 SSL。
 評分邏輯重用 Cow core（trend_direction / indicators），與 BTC_WATCH 同一份單一真實來源。
@@ -40,7 +43,7 @@ from service.ohlc_universal import (classify_symbol, fetch_ohlc,            # no
 # W-7（2026-07-06）：畫框/面板/等待 helper 改吃 core/term_ui（單一真實來源），
 # 不再綁死 BTC_WATCH 內部私名——BTC_WATCH 整形不會再靜默破 watcher。
 from core.momentum import momentum_ref_rows                             # noqa: E402
-from core.watch_plan import get_plan, load_plans_cached, plan_panel_rows  # noqa: E402
+from core.watch_plan import load_plans_cached, plan_panel_rows  # noqa: E402
 from core.watch_alerts import (check_price_events, check_signal_change,   # noqa: E402
                                banner_rows, notify_beep, journal_append, journal_record)
 from core.risk import atr_risk_rows as _atr_risk_rows                    # noqa: E402
@@ -72,6 +75,48 @@ def _mmr_line(m) -> str:
     return f"  大盤融資維持率 {m['ratio']:.1f}%（{prev}｜{pct}）〔上市含 ETF，{m['as_of']}；僅顯示不計分〕"
 
 
+_CHIP_SOURCES = ("margin", "institutional", "valuation", "tdcc")   # get_chip_bundle 的四個資料源
+
+
+def _plan_key(sym: str) -> str:
+    """watch_plan.json 的 key → 與 `self.display.upper()` 同語彙的比對鍵。
+    使用者可能寫別名（`2330.TW`、`BTC-USD`、`ETHUSD`），只做 upper 會與輸入代號 `2330` 對不上：
+    前景漏顯示計畫、背景把本標的當他檔重複抓價、日誌快照被丟掉（2026-12-02 異族審查 No.5）。
+    classify_symbol 判不出來的 key 退回 upper，不擋（壞 key 由背景巡檢略過）。"""
+    try:
+        return classify_symbol(sym)["display"].upper()
+    except ValueError:
+        return (sym or "").upper()
+
+
+def _is_transient_fetch_error(e: BaseException) -> bool:
+    """fetch_ohlc 的 RuntimeError 是否為暫時性（網路／限流），值得重試。
+
+    fetch_ohlc 把所有失敗都包成 `RuntimeError("無資料：…") from last_err`（不改它：其他
+    消費者依賴此口徑），差別只在 `__cause__`：
+      - None：Yahoo 有回應但 result 為空 → 真的無資料（代號錯／已下市）→ 不重試
+      - HTTP 404：Yahoo 明確說查無此代號 → 不重試
+      - 其餘（逾時、連線錯、SSL、429、5xx、回應格式壞）→ 暫時性，走重試上限
+    舊版一律當代號無效，首抓遇網路瞬斷就回選單（2026-12-02 異族審查 No.1）。"""
+    cause = getattr(e, "__cause__", None)
+    if cause is None:
+        return False
+    status = getattr(getattr(cause, "response", None), "status_code", None)
+    return status != 404
+
+
+def _week52_range(df, price: float):
+    """52 週高/低與現價位置 → (hi, lo, pos%)。極值併入 `price`（盤中即時價）：
+    日線快取最多舊 1 小時，盤中創新高時「現價 > 52 週高」的矛盾畫面由此消除
+    （2026-12-02 異族審查 No.2）。price 等於日線收盤時併入是 no-op（收盤必在當根高低內）。"""
+    win = df.tail(252)
+    hi = float(win["high"].max()) if "high" in win.columns else float(win["close"].max())
+    lo = float(win["low"].min()) if "low" in win.columns else float(win["close"].min())
+    hi, lo = max(hi, price), min(lo, price)
+    pos = (price - lo) / (hi - lo) * 100 if hi > lo else 0.0
+    return hi, lo, pos
+
+
 def _composite_panel(trend0: int, high0: int, low0: int):
     """三軸 composite 操作面板（趨勢方向＋逃頂＋抄底）→ (ct_comp, comp_rows, act)。
     台股／美股分支邏輯完全相同（皆不傳 cycle_score，見呼叫端註解），抽共用避免複製貼上。
@@ -89,9 +134,11 @@ class UniversalMonitor:
     REFRESH_SEC = 60            # 畫面刷新（時鐘）
     DAILY_REFRESH_SEC = 3600    # 日線重抓+重算間隔（日 K 不會分鐘級變動，比照 BitcoinMonitor）
     RETRY_REFRESH_SEC = 300     # 日線刷新失敗（有快取沿用時）下次重試間隔
+    CHIP_RETRY_SEC = 300        # 台股籌碼刷新失敗後的短週期重試間隔（不等下次每小時日線刷新）
     MAX_TRANSIENT_FAILS = 3     # 連續暫時性失敗達此次數 → 自動回代號選單（不無限重試）
     BG_QUOTE_SEC = 300          # 背景標的（watch_plan 其餘代號）觸價巡檢間隔
     BG_QUOTE_MAX = 8            # 每輪巡檢的背景標的上限
+    LIVE_VOL_MAX_AGE_SEC = 10 * REFRESH_SEC   # 即時量快取最長沿用（逾時或跨日即作廢，不拿昨量充今量）
     # 為何背景要獨立節流：原本每 60s 主迴圈都把背景標的全掃一遍 → 本標的現價 1 發 +
     # 背景 8 發 = 9 req/min ≈ 540 req/hr，這 repo 有 Yahoo 429 限流前例（見
     # service/ohlc_universal 檔頭）。背景是「盯一檔不漏他檔」的兜底，不需要 60 秒粒度；
@@ -103,20 +150,31 @@ class UniversalMonitor:
         self.yahoo = info["yahoo"]
         self.kind_label = KIND_LABEL.get(info["kind"], info["kind"])
         self.is_tw = info["kind"] == "tw_stock"   # 台股有逃頂/抄底籌碼面板；美股僅通用軸
-        self.is_crypto = info["kind"] == "crypto"  # 幣對 24/7：今日日棒判定不能套美股收盤時段
-        # 海外股（XNAS.L 等）：交易所時段從 Yahoo meta 取一次（時段不會盤中變）；
-        # 取不到為 None → 兩個判斷函式退回美股時段，與修正前行為相同
-        self.session = (trading_session(fetch_quote_meta(self.yahoo))
-                        if info["kind"] == "intl_stock" else None)
+        # 幣對 24/7：今日日棒判定不能套美股收盤時段。⚠ 主入口 `_build_monitor` 把所有 crypto
+        # 都路由到 BitcoinMonitor，走 main() 時此旗標恆為 False；保留是給外部腳本／測試直接
+        # 以 crypto info 實例化 UniversalMonitor 時不要套錯時段（2026-12-02 異族審查 No.13 標註）。
+        self.is_crypto = info["kind"] == "crypto"
+        # 量的單位：Yahoo 個股量是股數；指數（^TWII）、期貨／外匯（ES=F、TWD=X）、幣對不是「股」
+        self.vol_unit = ("" if self.is_crypto or self.yahoo.startswith("^") or "=" in self.yahoo
+                         else "股")
+        # 海外股（XNAS.L 等）：交易所時段從 Yahoo meta 取；取不到為 None → 兩個判斷函式退回
+        # 美股時段。None 時之後每輪 render 再試、成功的每小時日線刷新也順帶更新（_refresh_session）
+        self.session = None
+        self._session_ts = 0.0
+        self._refresh_session()
         self._daily_cache = None
-        self._daily_ts = 0.0
+        self._daily_fetched_at = 0.0        # 手上這份日線快取「實際取得」的時刻（算快取年齡用）
+        self._next_daily_refresh_at = 0.0   # 下次嘗試刷新日線的時刻（成功 +1h、失敗/殘缺 +5 分）
+        self._short_len = None              # 最近一次刷新回傳不足 50 根時的根數（新股提示用）
         self._chip = None           # 台股籌碼/估值（每小時隨日線刷新一次）
         self._chip_err = None       # 最近一次籌碼刷新的失敗原因（成功即清；見 _refresh_chip）
+        self._next_chip_retry_at = 0.0  # 籌碼失敗後的下次重試時刻（成功即歸零；見 _fetch 末段）
         self._mmr = None            # 大盤融資維持率（僅顯示不計分；抓不到沿用上一輪）
         self._bg_ts = 0.0           # 背景標的觸價巡檢的上次執行時刻（見 BG_QUOTE_SEC）
         self._shares_out = None     # 台股已發行股數（週轉率用；tw_chip 內部已日快取，這裡存最近一次結果）
-        self._last_live_vol = None       # 即時成交量快取（Yahoo 該欄位偶爾單次缺漏，見 render 說明）
+        self._last_live_vol = None       # 即時成交量快取（Yahoo 該欄位偶爾單次缺漏，見 _resolve_volume）
         self._last_live_vol_ts = 0.0
+        self._last_live_vol_day = None   # 快取那筆量所屬的交易所當地日期（跨日即作廢）
         self._stale_note = None          # 日線刷新失敗沿用舊快取時的畫面標註（成功刷新即清除）
         self._alert_state = {}           # E2 警戒武裝旗標（per symbol，session 記憶體）
         self._alert_banner = []          # 最近一批警戒事件顯示列（保留到下批事件覆蓋）
@@ -125,24 +183,123 @@ class UniversalMonitor:
         """日線每小時重抓+重算一次（避免 60s 迴圈重抓 10y OHLC 與全套指標）；台股一併刷新籌碼。
         每小時刷新失敗但手上有快取 → 退回舊快取＋畫面標註（現價線本就獨立每 60s 抓，
         不因日線源短暫故障讓整頁被錯誤訊息取代），RETRY_REFRESH_SEC 後再試；
-        無快取（首抓失敗）才拋給 run() 走重試/回上層。"""
-        if self._daily_cache is None or (time.time() - self._daily_ts) >= self.DAILY_REFRESH_SEC:
+        無快取（首抓失敗）才拋給 run() 走重試/回上層。
+
+        「快取取得時刻」與「下次重試時刻」分兩欄（2026-12-02 異族審查 No.6）：舊版拿同一個
+        `_daily_ts` 兼兩職，失敗時把它推成重試計時器 → 斷 6 小時畫面仍寫「沿用 60 分鐘前快取」。
+        回傳不足 50 根（上游截斷、不拋例外）比照失敗：有舊快取就標註＋退避 RETRY_REFRESH_SEC，
+        舊版此路徑不標註也不推計時器，每 60 秒重打一次 10 年 OHLC。"""
+        if self._daily_cache is None or time.time() >= self._next_daily_refresh_at:
             try:
-                df = calculate_technical_indicators(fetch_ohlc(self.yahoo))
+                raw = fetch_ohlc(self.yahoo)
+                # 根數不足先擋、不送指標：實測 20 根合成日線進 calculate_technical_indicators 會拋
+                # 「Columns must be same length as key」，新股就被當成暫時性錯誤白重試（No.11）
+                df = (calculate_technical_indicators(raw)
+                      if raw is not None and len(raw) >= 50 else raw)
             except Exception as e:  # noqa: BLE001
                 if self._daily_cache is None:
                     raise
-                age_min = int((time.time() - self._daily_ts) // 60)
-                self._stale_note = f"  ⚠ 日線刷新失敗（{str(e)[:60]}），沿用 {age_min} 分鐘前快取"
-                self._daily_ts = time.time() - self.DAILY_REFRESH_SEC + self.RETRY_REFRESH_SEC
+                self._mark_stale(f"日線刷新失敗（{str(e)[:60]}）")
                 return self._daily_cache
             if df is not None and not df.empty and len(df) >= 50:
                 self._stale_note = None
+                self._short_len = None
                 self._daily_cache = df
-                self._daily_ts = time.time()
+                self._daily_fetched_at = time.time()
+                self._next_daily_refresh_at = self._daily_fetched_at + self.DAILY_REFRESH_SEC
+                if self.info["kind"] == "intl_stock":
+                    self._refresh_session(force=True)   # 半日市等時段變動隨每小時刷新帶入
                 if self.is_tw:
                     self._refresh_chip(df)
+            else:
+                self._short_len = 0 if df is None else len(df)
+                if self._daily_cache is not None:
+                    self._mark_stale(f"日線刷新只回 {self._short_len} 根（不足 50）")
+        # 籌碼失敗的短週期重試：日線沒到刷新點也照樣補抓籌碼（No.4 後續；舊版要等 1 小時）
+        elif (self.is_tw and self._chip_err and self._daily_cache is not None
+              and time.time() >= self._next_chip_retry_at):
+            self._refresh_chip(self._daily_cache)
         return self._daily_cache
+
+    def _mark_stale(self, why: str):
+        """刷新失敗／殘缺但有舊快取：標註真實快取年齡，RETRY_REFRESH_SEC 後再試。"""
+        age_min = int((time.time() - self._daily_fetched_at) // 60)
+        self._stale_note = f"  ⚠ {why}，沿用 {age_min} 分鐘前快取"
+        self._next_daily_refresh_at = time.time() + self.RETRY_REFRESH_SEC
+
+    def _refresh_session(self, force: bool = False):
+        """海外股交易時段（Yahoo meta）。非海外股不打網路。
+        force=False：只在目前為 None 時重抓（建構時／每輪 render）；
+        force=True：每小時日線刷新成功時更新（抓不到就保留舊值，不退回 None）。
+        舊版只在建構時抓一次，首抓遇瞬斷就整個 session 退回美股時段（2026-12-02 異族審查 No.9）。"""
+        if self.info["kind"] != "intl_stock" or (self.session is not None and not force):
+            return
+        new = trading_session(fetch_quote_meta(self.yahoo))
+        self._session_ts = time.time()
+        if new is not None:
+            self.session = new
+
+    def _market_tz(self) -> str:
+        """本標的的交易所時區名（日期判讀用）：海外股取 session、台股台北、幣對 UTC、其餘美東。"""
+        if self.session:
+            return self.session["tz"]
+        if self.is_crypto:
+            return "UTC"
+        return "Asia/Taipei" if self.is_tw else "America/New_York"
+
+    def _bar_date(self, ts):
+        """日線索引（fetch_ohlc 口徑：UTC epoch 轉 naive）→ 該根所屬的交易日。
+        海外股（有 session）轉交易所當地日期：澳／紐開盤落在 UTC 前一天，直接取 .date()
+        會讓 forming 判定恆為 False（2026-12-02 異族審查 No.3）。台股／美股／幣對維持原口徑
+        （開盤皆在 UTC 同一天，幣對本就以 UTC 為日界），不改 fetch_ohlc 的輸出。"""
+        import pandas as pd
+        if not isinstance(ts, (pd.Timestamp, datetime.datetime)):
+            return ts
+        ts = pd.Timestamp(ts)
+        if self.session:
+            if ts.tzinfo is None:
+                ts = ts.tz_localize("UTC")
+            return ts.tz_convert(self.session["tz"]).date()
+        return ts.date()
+
+    def _quote_day(self, ts_epoch):
+        """即時報價時間戳（epoch 秒）→ 交易所當地日期；缺值回 None。"""
+        if not ts_epoch:
+            return None
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.fromtimestamp(ts_epoch, ZoneInfo(self._market_tz())).date()
+
+    def _today(self):
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.now(ZoneInfo(self._market_tz())).date()
+
+    def _resolve_volume(self, live: dict, now=None):
+        """即時成交量 → (量, 標註, 所屬交易日)；量為 None＝整行不顯示。
+
+        2026-12-02 異族審查 No.8 修正三件事（`resolve_live_volume` 本身不動，其「0 視同缺漏」
+        的語意在此改由呼叫端分流）：
+          ① 0 與 None 分開：0 是真讀數（開盤前／集合競價尚無成交），不再退回快取拿昨量充數；
+          ② 快取跨日（報價日期換了）或逾 LIVE_VOL_MAX_AGE_SEC 即作廢；
+          ③ 回傳量所屬的交易日，畫面依它標「今日／MM-DD」，不再硬寫「今日」。"""
+        now = time.time() if now is None else now
+        q_day = self._quote_day(live.get("ts"))
+        if self._last_live_vol is not None and (
+                now - self._last_live_vol_ts > self.LIVE_VOL_MAX_AGE_SEC
+                or (q_day is not None and self._last_live_vol_day is not None
+                    and q_day != self._last_live_vol_day)):
+            self._last_live_vol = self._last_live_vol_day = None
+        raw = live.get("volume")
+        if raw is not None:
+            self._last_live_vol, self._last_live_vol_ts, self._last_live_vol_day = raw, now, q_day
+            return raw, "", q_day
+        vol, note = resolve_live_volume(None, self._last_live_vol, self._last_live_vol_ts,
+                                        self.REFRESH_SEC, now=now)
+        return vol, note, (self._last_live_vol_day if vol is not None else None)
+
+    def _day_label(self, day) -> str:
+        if day is None:
+            return "最新"
+        return "今日" if day == self._today() else f"{day:%m-%d}"
 
     def _refresh_chip(self, df):
         """台股籌碼/估值刷新（對齊最新日線日期；TWSE 全量檔為 EOD，盤中用最後交易日）。
@@ -152,14 +309,26 @@ class UniversalMonitor:
         等 10 秒、fails+1），但那時**價格/趨勢/量能/K 線全都是好的**，只是籌碼那一塊拿不到。
         2026-08-11 以模擬 TWSE 逾時實測確認此路徑。
         改為：保留上一輪 `_chip`（TWSE 是 EOD 檔，舊一天仍是真資料，畫面的
-        `籌碼資料截至 as_of` 會如實顯示是哪天），只記錯誤讓說明欄標註；下次日線刷新自動再試。"""
+        `籌碼資料截至 as_of` 會如實顯示是哪天），只記錯誤讓說明欄標註；CHIP_RETRY_SEC（5 分）後由 _fetch 短週期重試，不等每小時日線刷新。
+
+        **四源全 None 也算失敗**（2026-12-02 異族審查 No.4，實測確認）：`get_chip_bundle` 的各
+        抓取函式自吞網路例外，斷線時**不拋例外**而是回 `{margin/institutional/valuation/tdcc:
+        None, as_of}` 空殼。舊版拿它覆寫上一輪有效籌碼、清掉錯誤旗標，面板把估值等維度當 0 分
+        → 操作建議可從「分批止盈」翻成「順勢持有」並觸發訊號變化響鈴。現在空殼當失敗：不覆寫、
+        設 `_chip_err`；首輪就空殼則 `_chip` 維持 None，render 走通用軸分支。
+        `get_chip_bundle` 本身的回傳行為不改（tw_chip 其他呼叫端依賴「抓不到為 None」語意）。"""
         from service.tw_chip import get_chip_bundle, get_market_margin_ratio, get_shares_outstanding
         try:
-            self._chip = get_chip_bundle(self.display, df.index[-1].strftime("%Y%m%d"))
+            bundle = get_chip_bundle(self.display, df.index[-1].strftime("%Y%m%d"))
+            if not bundle or all(bundle.get(k) is None for k in _CHIP_SOURCES):
+                raise RuntimeError("TWSE/TPEx 籌碼四源皆無回應")
+            self._chip = bundle
             self._shares_out = get_shares_outstanding(self.display)
             self._chip_err = None
+            self._next_chip_retry_at = 0.0
         except Exception as e:      # noqa: BLE001 — 籌碼源故障不得中斷監控（見 docstring）
             self._chip_err = str(e)[:70]
+            self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC
         # 大盤維持率與個股籌碼分開吸收例外：它多打兩個官方檔，失敗不該連累籌碼面板
         if self._chip:
             try:
@@ -167,7 +336,7 @@ class UniversalMonitor:
             except Exception:       # noqa: BLE001 — 僅顯示用，失敗沿用上一輪
                 pass
 
-    def _background_events(self, sym_key, plans_all):
+    def _background_events(self, sym_key, plans_all, pending=None):
         """watch_plan 其餘標的的觸價巡檢（盯一檔不漏他檔）→ 事件列表。
 
         每 `BG_QUOTE_SEC` 才跑一輪、上限 `BG_QUOTE_MAX` 檔（限流理由見類別常數註解）；
@@ -175,21 +344,28 @@ class UniversalMonitor:
         ——原本是先 `[:9]` 後 skip 本標的，本標的不在計畫內時會多打一發，與註解宣稱的
         「上限 8 檔」對不上。
         自成一個方法而非埋在 render 裡：render 要真實日線+終端機才跑得動，節流與上限
-        這兩件事得能單獨驗（否則只能在測試裡複製一份迴圈，那等於驗自己寫的副本）。"""
+        這兩件事得能單獨驗（否則只能在測試裡複製一份迴圈，那等於驗自己寫的副本）。
+
+        本標的判定用 `_plan_key` 正規化（`2330.TW` 與 `2330` 是同一檔，No.5）；武裝狀態也以
+        正規化鍵存。`pending` 給了就把新狀態寫進它、由 render 在告警完成後才一併提交
+        （兩階段提交，No.7）；None 時直接寫 `_alert_state`（單獨呼叫／測試用）。
+        單一背景標的任何例外都只略過該檔，不連累主畫面（舊版只接 ValueError）。"""
         if time.time() - self._bg_ts < self.BG_QUOTE_SEC:
             return []
         self._bg_ts = time.time()
+        target = self._alert_state if pending is None else pending
         events = []
-        for sym, p in [(s, p) for s, p in plans_all.items() if s != sym_key][:self.BG_QUOTE_MAX]:
+        others = [(s, p) for s, p in plans_all.items() if _plan_key(s) != sym_key]
+        for sym, p in others[:self.BG_QUOTE_MAX]:
+            key = _plan_key(sym)
             try:
                 q = fetch_live_quote(classify_symbol(sym)["yahoo"])
-            except ValueError:
+                if not q.get("price"):
+                    continue
+                evs, st_bg = check_price_events(p, q["price"], self._alert_state.get(key, {}))
+            except Exception:       # noqa: BLE001 — 單一背景標的壞掉不得中斷本標的監控
                 continue
-            if not q.get("price"):
-                continue
-            st_bg = self._alert_state.get(sym, {})
-            evs, st_bg = check_price_events(p, q["price"], st_bg)
-            self._alert_state[sym] = st_bg
+            target[key] = st_bg
             events += [dict(e, msg=e["msg"] + "〔背景標的〕") for e in evs]
         return events
 
@@ -203,20 +379,24 @@ class UniversalMonitor:
         trend = compute_trend_score(row, df)
         mom = _short_momentum(df)
 
-        # 52 週高低（W-4：改用 high/low 欄含盤中影線，符合「52週高/低」一般理解口徑；
-        # 原用 close 極值僅為「52週收盤高/低」，較窄）
-        win = df.tail(252)
-        hi = float(win["high"].max()) if "high" in win.columns else float(win["close"].max())
-        lo = float(win["low"].min()) if "low" in win.columns else float(win["close"].min())
-        pos = (close - lo) / (hi - lo) * 100 if hi > lo else 0.0
+        if self.info["kind"] == "intl_stock" and self.session is None:
+            self._refresh_session()          # 建構時 meta 沒抓到 → 每輪再試（No.9）
 
+        # 現價：每 60s 抓 Yahoo 即時報價（盤中即時、盤後為收盤）；與每小時的日線+指標分離。
+        # 提前到 52 週位置／ATR 之前：兩者改吃當下有效價 eff_price（No.2），與交易計畫同一基準。
+        live = fetch_live_quote(self.yahoo)
+        eff_price = live["price"] if live.get("price") else close
+
+        # 52 週高低（W-4：改用 high/low 欄含盤中影線，符合「52週高/低」一般理解口徑；
+        # 原用 close 極值僅為「52週收盤高/低」，較窄）。極值併入即時價，見 _week52_range
+        hi, lo, pos = _week52_range(df, eff_price)
+
+        axis = "趨勢方向＋籌碼逃頂/抄底" if self.is_tw else "趨勢方向（順勢軸）"
         header = [
-            f"  通用監控儀表板 · {self.kind_label} · 趨勢方向（順勢軸）",
+            f"  通用監控儀表板 · {self.kind_label} · {axis}",
             f"  監測時間  {now}     邏輯來源  Cow 單一來源（core）",
             f"  代號      {self.display}（{self.yahoo}）     現價 {self.REFRESH_SEC}s｜日線每小時",
         ]
-        # 現價：每 60s 抓 Yahoo 即時報價（盤中即時、盤後為收盤）；與每小時的日線+指標分離
-        live = fetch_live_quote(self.yahoo)
         if live.get("price"):
             fr = live_quote_freshness(live, is_tw=self.is_tw, session=self.session)
             chg_txt = "" if fr["chg_pct"] is None else f"  {fr['chg_pct']:+.2f}%"
@@ -227,14 +407,16 @@ class UniversalMonitor:
         # 完全重複（同日同價，看起來像多餘），改顯示前一個已結算交易日收盤，兩者才各有意義。
         # 最後一根是否為「今日進行式」：一處判定，日線行／量能分位／逃頂雷達共用
         # （量能側若不排除這根，會拿只累積到當下的當日量去比歷史整日量，見 vol_pctile）
-        forming = len(df) >= 2 and is_daily_bar_forming(df.index[-1].date(), self.is_tw,
+        # 日期一律經 _bar_date：海外股轉交易所當地日（No.3），其餘與舊版相同
+        forming = len(df) >= 2 and is_daily_bar_forming(self._bar_date(df.index[-1]), self.is_tw,
                                                         is_crypto=self.is_crypto,
                                                         session=self.session)
         if forming:
-            daily_date, daily_close = df.index[-2].date(), float(df.iloc[-2]["close"])
+            daily_date, daily_close = self._bar_date(df.index[-2]), float(df.iloc[-2]["close"])
             daily_line = f"  前一交易日    {daily_date} 收 {_fmt_price(daily_close)}（{len(df)} 根）"
         else:
-            daily_line = f"  最新日線      {df.index[-1].date()} 收 {_fmt_price(close)}（{len(df)} 根）"
+            daily_line = (f"  最新日線      {self._bar_date(df.index[-1])} 收 {_fmt_price(close)}"
+                          f"（{len(df)} 根）")
         quote = [
             price_line,
             daily_line,
@@ -245,14 +427,14 @@ class UniversalMonitor:
             quote.append(self._stale_note)
         # 即時成交量（同一次 fetch_live_quote 內含，零額外網路成本）＋量能分位（個股自身歷史，複用
         # 台股高側「量能見頂」既有邏輯）＋週轉率（台股才有，需已發行股數，來源 TWSE/TPEx OpenAPI）。
-        # Yahoo 回應偶爾單次缺漏 regularMarketVolume（價格欄位正常、僅此欄漏），resolve_live_volume
-        # 退回快取避免每次刷新忽有忽無地閃爍（見該函式 docstring）。
-        live_vol, vol_note = resolve_live_volume(
-            live.get("volume"), self._last_live_vol, self._last_live_vol_ts, self.REFRESH_SEC)
-        if live.get("volume"):
-            self._last_live_vol, self._last_live_vol_ts = live["volume"], time.time()
-        if live_vol:
-            vol_line = f"  即時成交量    {live_vol:,.0f} 股{vol_note}"
+        # Yahoo 回應偶爾單次缺漏 regularMarketVolume（價格欄位正常、僅此欄漏），退回快取避免
+        # 每次刷新忽有忽無地閃爍；快取跨日／逾時作廢、0 是真讀數（見 _resolve_volume，No.8）。
+        unit = f" {self.vol_unit}" if self.vol_unit else ""
+        live_vol, vol_note, vol_day = self._resolve_volume(live)
+        day_lbl = self._day_label(vol_day)
+        if live_vol is not None:
+            day_txt = "" if day_lbl == "今日" else f"（{day_lbl} 報價）"
+            vol_line = f"  即時成交量    {live_vol:,.0f}{unit}{day_txt}{vol_note}"
             if self.is_tw and self._shares_out:
                 vol_line += f"（週轉率 {live_vol / self._shares_out * 100:.2f}%）"
             quote.append(vol_line)
@@ -263,27 +445,33 @@ class UniversalMonitor:
         vol_snap = vol_snapshot(df, drop_last=forming)
         if vol_snap is not None:
             tail = "，今日未結算不計" if forming else ""
-            since = df.index[0].date() if len(df) else ""
+            # 母體起算日＝實際母體首筆（剔無量列＋rolling 暖機後），不是 df 第一根（No.8）
+            since = self._bar_date(vol_snap["pop_start"]) if "pop_start" in vol_snap else ""
             quote.append(
-                f"  量能分位      近{VOL_WINDOW}日均量 {vol_snap['ma']:,.0f} 股 → "
+                f"  量能分位      近{VOL_WINDOW}日均量 {vol_snap['ma']:,.0f}{unit} → "
                 f"{vol_snap['pctile'] * 100:.0f}分位"
                 f"（母體＝{since} 起每日的{VOL_WINDOW}日均量 {vol_snap['n_pop']:,} 筆{tail}）")
             ratio_line = (f"  量比          近{VOL_WINDOW}日均量 ÷ 近{vol_snap['ref_window']}日均量"
                           f" {vol_snap['ratio']:.2f}x")
-            if live_vol:
-                ratio_line += (f"｜今日 {live_vol:,.0f} 股 ＝ 近{VOL_WINDOW}日均量的"
+            if live_vol is not None:
+                ratio_line += (f"｜{day_lbl} {live_vol:,.0f}{unit} ＝ 近{VOL_WINDOW}日均量的"
                                f" {live_vol / vol_snap['ma']:.2f}x")
             quote.append(ratio_line)
         # 時間序列動能（3/6/12M 報酬）— 參考訊號，未計入加權（待回測）
         quote += momentum_ref_rows(df)
-        # 風控框架（ATR 停損 + 近 60 日支撐壓力風報比）— 支撐用近期低（股票無動態地板）
-        quote += _atr_risk_rows(df, close, support=None)
+        # 風控框架（ATR 停損 + 近 60 日支撐壓力風報比）— 支撐用近期低（股票無動態地板）。
+        # 基準價用 eff_price（No.2）：與交易計畫面板同一基準，不吃最多舊 1 小時的快取收盤
+        quote += _atr_risk_rows(df, eff_price, support=None)
 
         # 交易計畫（E1）：watch_plan.json 有本代號計畫才顯示（無計畫＝畫面與從前完全相同）。
         # 距離以當下有效價計（有即時報價用即時、否則日線收盤）；檔案壞掉只出警示行不中斷監控。
-        eff_price = live["price"] if live.get("price") else close
-        plan = get_plan(self.display)
-        plans_all, plan_errs = load_plans_cached()   # 一次取用，背景巡檢（E2）也吃這份
+        # key 以 _plan_key 正規化比對（No.5）；載入任何例外都降級成警示行（No.10）
+        sym_key = self.display.upper()
+        try:
+            plans_all, plan_errs = load_plans_cached()   # 一次取用，背景巡檢（E2）也吃這份
+        except Exception as e:      # noqa: BLE001 — 計畫檔再怎麼壞都不得中斷監控
+            plans_all, plan_errs = {}, [f"watch_plan.json 載入失敗：{str(e)[:80]}"]
+        plan = next((p for s, p in plans_all.items() if _plan_key(s) == sym_key), None)
         plan_rows = plan_panel_rows(plan, eff_price, fmt=_fmt_price) if plan else []
         plan_rows += [f"  ⚠ {e}" for e in plan_errs]
         _, trend_rows = _panel_trend(trend, "趨勢方向（順勢）",
@@ -315,7 +503,7 @@ class UniversalMonitor:
             note.insert(1, _mmr_line(self._mmr))
             if self._chip_err:
                 # 籌碼源本輪失敗但手上有舊 EOD 檔 → 續用並如實標註（上方 as_of 就是它的日期）
-                note.insert(1, f"  ⚠ 本輪籌碼刷新失敗（{self._chip_err}），沿用上表日期資料；下次日線刷新自動再試")
+                note.insert(1, f"  ⚠ 本輪籌碼刷新失敗（{self._chip_err}），沿用上表日期資料；{self.CHIP_RETRY_SEC // 60} 分鐘內自動再試")
         else:
             # C1（2026-07-04 拍板，2026-07-06 落地）：美股/其他非台股標的的逃頂/抄底通用軸
             # 面板已撤下（曾以 relative_high_us/relative_low_us 純 OHLCV 實作，2026-07-02
@@ -332,8 +520,9 @@ class UniversalMonitor:
                         "     股票版逃頂/抄底（融資融券/法人/期權IV）列為後續 Phase。"]
 
         # ── E2 警戒引擎：本標的觸價/訊號變化＋watch_plan 其餘標的背景觸價（盯一檔不漏他檔）──
-        events = []
-        sym_key = self.display.upper()
+        # 兩階段提交（No.7）：新武裝狀態先收進 pending，橫幅／日誌／響鈴都完成後才寫回
+        # _alert_state。中途任何例外 → 狀態不前進，下一輪同一價位會重新觸發，不會吞掉停損告警。
+        events, pending = [], {}
         st_sym = self._alert_state.get(sym_key, {})
         if plan is not None:
             evs, st_sym = check_price_events(plan, eff_price, st_sym)
@@ -341,16 +530,17 @@ class UniversalMonitor:
         evs, st_sym = check_signal_change(sym_key, (act or {}).get("action_key"),
                                           (act or {}).get("action"), st_sym)
         events += evs
-        self._alert_state[sym_key] = st_sym
-        events += self._background_events(sym_key, plans_all)
+        pending[sym_key] = st_sym
+        events += self._background_events(sym_key, plans_all, pending=pending)
         if events:
             self._alert_banner = banner_rows(events)   # 保留顯示直到下批事件覆蓋
             # E3：事件＋觸發當下訊號快照落日誌（背景標的無本畫面分數 → 快照僅本標的事件附）
             snap = {"trend": trend[0], "high": high[0] if high else None,
                     "low": low[0] if low else None, "action_key": (act or {}).get("action_key")}
             for e in events:
-                journal_append(journal_record(e, snap if e["symbol"] == sym_key else None))
+                journal_append(journal_record(e, snap if _plan_key(e["symbol"]) == sym_key else None))
             notify_beep()
+        self._alert_state.update(pending)
         self._last_eff_price = eff_price               # e 鍵執行標記（E3）記價用
 
         # 兩欄並排：操作｜趨勢、逃頂｜抄底（台股才有後者）— 與 BTC_WATCH 同一套版面（省垂直高度、一頁看完）
@@ -411,20 +601,29 @@ class UniversalMonitor:
                 df = self._fetch()
                 insufficient = df is None or df.empty or len(df) < 50
             except RuntimeError as e:
-                # fetch_ohlc「無資料」屬永久性失敗（代號打錯/已下市），重試只會無限撞 Yahoo
-                print(f"[錯誤] {e}（代號可能有誤或已下市），回代號選單。")
-                return "back"
+                # fetch_ohlc「無資料」：真的無資料／404 才是永久性失敗（代號打錯/已下市），
+                # 重試只會無限撞 Yahoo；底層是網路／限流（__cause__）則走暫時性重試（No.1）
+                if not _is_transient_fetch_error(e):
+                    print(f"[錯誤] {e}（代號可能有誤或已下市），回代號選單。")
+                    return "back"
+                insufficient, err = True, e.__cause__
             except Exception as e:  # noqa: BLE001
                 insufficient, err = True, e
             if insufficient:
+                if err is None:
+                    # 沒有例外、只是根數不足（新上市／新掛牌）：確定性結果，10 秒後不會變多（No.11）
+                    n = f"僅 {self._short_len} 根" if self._short_len is not None else "不足"
+                    print(f"資料不足（{self.yahoo}）：日線{n}，未滿 50 根無法計算指標"
+                          f"（新上市／新掛牌？），回代號選單。")
+                    return "back"
                 fails += 1
-                msg = f"擷取失敗（{self.yahoo}）：{err}" if err else f"資料不足（{self.yahoo}）"
+                msg = f"擷取失敗（{self.yahoo}）：{err}"
                 if fails >= self.MAX_TRANSIENT_FAILS:
                     print(f"{msg}，連續 {fails} 次，回代號選單。")
                     return "back"
                 print(f"{msg}，10 秒後重試…（b 回選單｜q 結束）")
                 cmd = interruptible_wait(10, nav=True)
-                if cmd:
+                if cmd in ("back", "quit"):     # 重試等待中只認 b/q；e（exec）無計畫可記，忽略（No.11）
                     return cmd
                 continue
             fails = 0
@@ -464,7 +663,7 @@ def _build_monitor(info: dict):
             top_cap=68, low_cap=72, oi_unit=info["base"], nav=True,
             title=f"{info['base']} 加密雙向監控 · 逃頂(可得≤68) + 抄底(可得≤72)",
         )
-    return UniversalMonitor(info)                   # 股票：通用軸（趨勢方向＋技術＋短線動能）
+    return UniversalMonitor(info)                   # 股票：台股含籌碼逃頂/抄底，美股/海外股僅通用軸
 
 
 def main():
@@ -487,6 +686,8 @@ def main():
             label = "BTC 完整雙向雷達（逃頂五維＋抄底六維）"
         elif info["kind"] == "crypto":
             label = f"{info['base']} 加密雙向雷達（逃頂/抄底，停用 BTC 專屬維度）"
+        elif info["kind"] == "tw_stock":
+            label = f"{kind_label} 籌碼逃頂/抄底＋三軸操作（籌碼未就緒時退通用軸）"
         else:
             label = f"{kind_label} 通用軸（趨勢方向）"
         print(f"\n→ 判定：{info['display']}（{kind_label}）→ {label}\n")

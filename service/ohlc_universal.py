@@ -45,8 +45,13 @@ def classify_symbol(raw: str) -> dict:
     自動判定輸入代號的市場類別並映射到各資料源 symbol。
 
     規則：純數字 4–6 碼 / 帶 .TW / .TWO → 台股（補 .TW）；帶海外交易所後綴（`_INTL_SUFFIXES`）
-    → 海外股；含 USDT/USD/-USD → 加密幣對；其餘英文字母 → 美股。
+    → 海外股；以 USDT/USD/-USD 結尾**且前面有幣別（base 非空）** → 加密幣對；其餘英文字母 → 美股。
     BTC 各種寫法統一標記 is_btc=True（路由到完整 BitcoinMonitor）。
+
+    base 必須非空（2026-12-02 異族審查 No.13）：舊版 `USD`／`USDT`／`-USD` 都會切出 base=""
+    進加密分支，watcher 隨即拿 `USDT` 去幣安查不存在的合約。現在單獨 `USD` 交給美股分支
+    （它不是幣對；Yahoo 查無時由 fetch_ohlc 回報）；單獨 `USDT`／`-USD` 只有報價單位、
+    沒有幣別 → 拋 ValueError（呼叫端與空字串同一條錯誤路徑）。
 
     回傳 {kind, display, yahoo, is_btc}；加密另含 {base, binance, coin}（幣安 U本位/幣本位 symbol）。
     """
@@ -69,11 +74,13 @@ def classify_symbol(raw: str) -> dict:
     # 加密（BTC 各寫法 → 完整 BitcoinMonitor）
     if s in ("BTCUSDT", "BTC", "BTCUSD", "XBTUSD", "BTC-USD"):
         return _crypto_info("BTC", is_btc=True)
+    if s in ("USDT", "-USD"):
+        raise ValueError(f"「{s}」只有報價單位、沒有幣別；幣對請輸入如 ETHUSDT / SOL-USD")
     if s.endswith("-USD"):
         return _crypto_info(s[:-4], is_btc=False)
     if s.endswith("USDT"):
         return _crypto_info(s[:-4], is_btc=False)
-    if s.endswith("USD"):
+    if s.endswith("USD") and s != "USD":          # 單獨 USD 不是幣對 → 落到下方美股分支
         return _crypto_info(s[:-3], is_btc=False)
 
     # 其餘視為美股（W-10：class share 代號如 BRK.B / BF.B，Yahoo 需 BRK-B / BF-B；
@@ -155,7 +162,13 @@ def fetch_ohlc(yahoo_symbol: str, rng: str = "10y") -> pd.DataFrame:
             r.raise_for_status()
             result = r.json()["chart"]["result"]
         except Exception as e:  # noqa: BLE001 — 單一候選時於迴圈外 re-raise 保留原因
-            result, last_err = None, e
+            result = None
+            # 多候選（.TW→.TWO）時「暫時性」錯誤優先於 404 保留為 __cause__：.TW 逾時、.TWO 回 404
+            # 若只留最後一個，watcher 會把網路瞬斷誤判成代號無效（2026-12-02 異族審查 No.1 殘留）。
+            # 只影響例外的 __cause__，RuntimeError 訊息與成功時的回傳口徑不變。
+            if last_err is None or getattr(getattr(last_err, "response", None),
+                                           "status_code", None) == 404:
+                last_err = e
         if result:
             res = result[0]
             _RESOLVED[yahoo_symbol] = sym   # 記住有資料的候選，之後直打（W-3）
