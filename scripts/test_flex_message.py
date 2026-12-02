@@ -216,7 +216,10 @@ def build_flex_message(s):
 def send_test_message(flex):
     token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
     user_id = os.getenv("LINE_USER_ID")
-    if token and user_id:
+    # 2026-12-02：原本直接 POST、不經閘門——本機有 token 就真的推到手機（README 卻寫「不實際發送」）。
+    # 改過 _outbound_allowed：本機預設只印摘要，要真送須明確 DRY_RUN=0（同其他推播路徑）。
+    from service.notification.core import _outbound_allowed
+    if token and user_id and _outbound_allowed("test_flex_message", str(flex.get("altText", ""))[:80]):
         safe_post("https://api.line.me/v2/bot/message/push", headers={"Authorization": f"Bearer {token}"}, json={"to": user_id, "messages": [flex]}, verify=False)
         print("✅ 測試發送成功")
 

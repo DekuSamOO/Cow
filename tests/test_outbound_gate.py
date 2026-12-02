@@ -117,3 +117,38 @@ def test_blocked_send_is_not_silent(spy, capsys):
     out = capsys.readouterr().out
     assert "閘門擋下" in out
     assert "這串要出現在預覽裡" in out, "擋下時沒顯示本來要送什麼，等於資訊消失"
+
+
+def test_every_push_endpoint_caller_goes_through_gate():
+    """靜態掃描：repo 內任何直接寫推播端點（LINE push/broadcast/multicast、Telegram bot）的 .py，
+    都必須引用 `_outbound_allowed`。2026-12-02 抓到 scripts/test_flex_message.py 直接 POST、
+    繞過閘門（README 卻寫「不實際發送」）——行為測試只測得到經過 core 的路徑，繞路的檔要靠掃描。"""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1]
+    pat = re.compile(r"api\.line\.me/v2/bot/message/(push|broadcast|multicast)|api\.telegram\.org/bot")
+    offenders = []
+    for p in root.rglob("*.py"):
+        if any(part in (".git", "tests", "__pycache__", ".venv") for part in p.parts):
+            continue
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        if pat.search(text) and "_outbound_allowed" not in text:
+            offenders.append(str(p.relative_to(root)))
+    assert not offenders, f"這些檔直接打推播端點卻沒過閘門：{offenders}"
+
+
+def test_test_flex_message_send_is_gated(monkeypatch, capsys):
+    """test_flex_message.send_test_message 在本機（無 DRY_RUN、非 CI）不得真的 POST。"""
+    import importlib
+    import sys
+    sys.path.insert(0, "scripts")
+    mod = importlib.import_module("test_flex_message")
+    posted = []
+    monkeypatch.setattr(mod, "safe_post", lambda *a, **k: posted.append(a))
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "fake-token-for-test")
+    monkeypatch.setenv("LINE_USER_ID", "U_fake")
+    monkeypatch.delenv("DRY_RUN", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    mod.send_test_message({"type": "flex", "altText": "閘門測試", "contents": {}})
+    assert posted == [], "本機未設 DRY_RUN=0 卻真的送出"
+    assert "閘門擋下" in capsys.readouterr().out
