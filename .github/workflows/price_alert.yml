@@ -2,8 +2,10 @@ name: Price Alert (1 BTC ROAD)
 
 on:
   schedule:
-    # 每小時整點執行（UTC），涵蓋台灣時間全天
-    - cron: '0 * * * *'
+    # 每小時第 17 分執行（UTC），涵蓋台灣時間全天
+    # 2026-12-02 由整點 '0 * * * *' 改：整點實際一天只排進 1～2 次（11-29～12-01 間隔 7.7／13.5／13.5 小時），
+    # 改畸零分鐘避開整點壅塞（同 daily_line_notify 的 08:23／13:39／18:27）。效果待觀察：看夜間健檢〈雲端哨兵〉列
+    - cron: '17 * * * *'
   # 允許手動觸發測試；verify_config=true 時另推 DEFENSE_CONFIG_JSON 指紋到 LINE
   # （防守三處同步哨兵，2026-07-14 稽核 No.1——比對本地 defense_config_check.py 輸出）
   workflow_dispatch:
