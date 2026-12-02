@@ -512,7 +512,24 @@ def _closed_lag_days(closed_date) -> "int | None":
         d = datetime.strptime(str(closed_date)[:10], "%Y-%m-%d").date()
     except ValueError:
         return None
-    return (datetime.now(timezone.utc).date() - d).days
+    return (_utc_now_naive().date() - d).days
+
+
+# 15m DB 每天 01:00 UTC（台灣 09:00）才由本機 collector push。UTC 換日後、push 之前起跑的場次
+# checkout 到的是前一天那份 DB，最後一根收完日線本來就落後 2 天——不是缺資料。
+# GitHub cron 延遲可達半天以上（2026-12-02：05:39 UTC 場次延到隔天 00:16 才跑），
+# 會落進這段空窗誤推「哨兵失明」。寬限到 01:15 UTC 吸收 push 本身的幾十秒～數分鐘。
+_COLLECTOR_PUSH_GRACE_END_UTC = 1 * 60 + 15   # 分鐘（01:15 UTC）
+
+
+def _closed_lag_is_stale(lag) -> bool:
+    """收完日線是否真的落後（=該告警、本場不判定）。
+    平常容許 1 天；UTC 00:00～01:15（collector 尚未 push）容許 2 天。落後 3 天以上一律算落後。"""
+    if lag is None:
+        return False
+    now = _utc_now_naive()
+    allowed = 2 if now.hour * 60 + now.minute < _COLLECTOR_PUSH_GRACE_END_UTC else 1
+    return lag > allowed
 
 
 class LineSendError(RuntimeError):
@@ -941,7 +958,7 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
     # 收完日線落後 >1 天＝主源少了一天，AHR999 是舊值（2026-11-20，余力 D 紅隊 D2 No.9；
     # 原本只有套保做這道檢查，套保停用後升槓桿沒人管）。
     _lag = _closed_lag_days(data.get("ahr999_closed_date"))
-    if _lag is not None and _lag > 1:
+    if _closed_lag_is_stale(_lag):
         _maybe_send_data_gap_alert(
             "leverage",
             f"收完日線最後一筆是 {data.get('ahr999_closed_date')}（落後 {_lag} 天），"
@@ -1176,7 +1193,7 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
         return
     # 收完日線落後 >1 天＝收盤是舊值（2026-11-20，余力 D 紅隊 D2 No.9）
     _lag = _closed_lag_days(data.get("close_closed_date"))
-    if _lag is not None and _lag > 1:
+    if _closed_lag_is_stale(_lag):
         _maybe_send_data_gap_alert(
             "d3", f"收完日線最後一筆是 {data.get('close_closed_date')}（落後 {_lag} 天），"
                   "收盤是舊值，本場不判定 c1/c3。",
@@ -1361,7 +1378,7 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
     if not tops:
         return
     _lag = _closed_lag_days(data.get("close_closed_date"))
-    if _lag is not None and _lag > 1:
+    if _closed_lag_is_stale(_lag):
         return   # 資料缺值告警由 D3／升槓桿哨兵負責
     state = _load_escape_state()
     # 關單後從 GRID_TOPS 刪掉的台不再算「已推過」（同名重開時會再推；2026-12-01 審查）。

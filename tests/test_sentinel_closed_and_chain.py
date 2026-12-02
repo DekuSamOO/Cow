@@ -216,3 +216,59 @@ def test_utc_day_count_helper(notify):
     assert notify._closed_lag_days(_ago(1)) == 1
     assert notify._closed_lag_days(None) is None
     assert abs((notify._utc_now_naive() - datetime.now(timezone.utc).replace(tzinfo=None)).total_seconds()) < 5
+
+
+# ── 2026-12-02：cron 延遲跨過 UTC 換日、collector 還沒 push → 落後 2 天不是缺資料 ──
+# 實例：05:39 UTC 場次延到隔天 00:16 UTC 才跑，checkout 到前一天的 DB（最後收完日線＝前天）。
+
+def _at(monkeypatch, notify, hh, mm):
+    now = datetime(2026, 12, 2, hh, mm)
+    monkeypatch.setattr(notify, "_utc_now_naive", lambda: now)
+
+
+@pytest.mark.parametrize("hh,mm,closed,stale", [
+    (0, 18, "2026-11-30", False),   # 台灣 08:18，collector 未 push：落後 2 天屬正常
+    (1, 14, "2026-11-30", False),   # 寬限最後一分鐘
+    (1, 15, "2026-11-30", True),    # 寬限結束
+    (1, 30, "2026-11-30", True),    # 台灣 09:30，早該 push 了：落後 2 天要報
+    (0, 18, "2026-11-29", True),    # 寬限中落後 3 天＝真的缺一天，照報
+    (0, 18, "2026-12-01", False),
+    (12, 0, "2026-12-01", False),
+    (12, 0, "2026-11-30", True),
+])
+def test_closed_lag_stale_grace_before_collector_push(notify, monkeypatch, hh, mm, closed, stale):
+    _at(monkeypatch, notify, hh, mm)
+    assert notify._closed_lag_is_stale(notify._closed_lag_days(closed)) is stale
+    assert notify._closed_lag_is_stale(None) is False
+
+
+def test_leverage_no_false_blind_before_collector_push(notify, env, monkeypatch):
+    sent, texts, load, _ = env
+    _at(monkeypatch, notify, 0, 18)
+    notify.maybe_send_leverage_window_alert({**_lev_open(), "ahr999_closed_date": "2026-11-30"})
+    assert not any("哨兵失明" in x for x in texts())
+
+
+def test_leverage_blind_after_collector_push_window(notify, env, monkeypatch):
+    sent, texts, load, _ = env
+    _at(monkeypatch, notify, 1, 30)
+    notify.maybe_send_leverage_window_alert({**_lev_open(), "ahr999_closed_date": "2026-11-30"})
+    assert any("哨兵失明" in x and "落後 2 天" in x for x in texts())
+    assert not load().get("lev_batches_sent")
+
+
+def test_d3_no_false_blind_before_collector_push(notify, env, monkeypatch):
+    sent, texts, load, _ = env
+    monkeypatch.setattr(notify, "_state_chain_broken", lambda *a, **k: False)
+    _at(monkeypatch, notify, 0, 18)
+    notify.maybe_send_bear_bottom_confirm_alert({**_d3_data(58_000.0), "close_closed_date": "2026-11-30"})
+    assert not any("哨兵失明" in x for x in texts())
+
+
+def test_d3_blind_when_three_days_behind_even_in_grace(notify, env, monkeypatch):
+    sent, texts, load, _ = env
+    monkeypatch.setattr(notify, "_state_chain_broken", lambda *a, **k: False)
+    _at(monkeypatch, notify, 0, 18)
+    notify.maybe_send_bear_bottom_confirm_alert({**_d3_data(61_000.0), "close_closed_date": "2026-11-29"})
+    assert any("哨兵失明" in x and "落後 3 天" in x for x in texts())
+    assert not load().get("d3_confirmed")
