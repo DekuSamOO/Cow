@@ -1,6 +1,6 @@
 """watcher.py 異族審查修正（2026-12-02，No.1～No.11、No.13）回歸測試。
 
-對應紀錄：Obsidian\\Github\\Cow\\歷程\\20261202fix_watcher異族審查修正.md
+對應紀錄：Obsidian\\Github\\Cow\\歷程\\20261202review_watcher異族審查_修正.md
 不打網路：Yahoo／TWSE 請求一律 monkeypatch（requests.Session.get/post 直接丟例外或回假資料）。
 render 相關測試用正式的 `UniversalMonitor.render`，只把清屏、K 線側欄輸出、響鈴、日誌換掉，
 抓它組好的畫面列來斷言——不在測試裡複製一份 render 邏輯（那等於驗自己寫的副本）。

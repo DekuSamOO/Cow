@@ -255,7 +255,10 @@ def climber_patterns(df: pd.DataFrame, stock_id: str) -> dict:
 # ──────────────────────────────────────────────────────────────────────────
 
 def profile(raw_symbol: str) -> dict:
-    info = classify_symbol(raw_symbol)
+    try:
+        info = classify_symbol(raw_symbol)
+    except ValueError as e:   # 空字串、單獨 USDT 等無效代號：印一行錯誤、exit 1，不吐 traceback
+        raise SystemExit(f"[錯誤] {e}") from None
     is_tw = info["kind"] == "tw_stock"
     if info["kind"] == "crypto":
         raise SystemExit("本工具只評價股票；幣對請用 watcher.py / BTC_WATCH.py")

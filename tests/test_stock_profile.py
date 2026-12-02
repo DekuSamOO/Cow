@@ -327,3 +327,13 @@ def test_render_reads_structured_dims():
                                              "label": "量能 🟡 偏高 73分位",
                                              "note": None, "sub": {}}}
     assert "volume：6/18 量能 🟡 偏高 73分位" in render(p)
+
+
+@pytest.mark.parametrize("raw,needle", [("USDT", "只有報價單位"), ("", "不可為空")])
+def test_profile_invalid_symbol_exits_cleanly_without_traceback(raw, needle):
+    """無效代號（單獨 USDT、空字串）→ SystemExit 一行錯誤，不吐 ValueError traceback（2026-12-02）。"""
+    import stock_profile
+    with pytest.raises(SystemExit) as ei:
+        stock_profile.profile(raw)
+    assert str(ei.value).startswith("[錯誤] ") and needle in str(ei.value)
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
