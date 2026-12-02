@@ -102,6 +102,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 | 21 | 公開檔的「範例數字」曾是真數字（S-1 私有化做一半） | 本檔下方 |
 | 22 | 偵測器的觸發點與缺值處理 | rules/radar-core.md |
 | 23 | 測試自己會騙人的兩種形狀 | rules/testing.md |
+| 24 | 改輸出格式要同時改 repo 外的解析器 | 本檔下方 |
 
 ### 11. 派網 Bot API 不支援幣本位網格與馬丁格爾
 
@@ -118,6 +119,19 @@ S-1 私有化時**直接抄了真實防守數字**（觸發價／釋出量／加
 **禁令**：`.example`、README、CLAUDE.md、測試檔、commit message **一律只寫顯假值**
 （99999/88888/77777）。結構可以真，數字不准真。測試要真值就 `from config_private import`
 ＋缺檔 skip（見 `tests/test_defense_ladder.py`）。改任何公開檔前先問「這個數字是不是部位」。
+
+### 24. 改輸出格式要同時改 repo 外的解析器
+
+SOP／哨兵等腳本的**文字輸出**有 repo 外的消費者用 regex 解析，最典型的是 mod 面板
+`~\.claude\skills\quant-pane\hooks\register.tsx`（`ahrTrigger()` 抓 `現價:`、`AHR999…:` 行算黃線）。
+2026-11-27 v3.73 改了 AHR999 那行的格式，repo 內測試全綠，面板黃線卻默默消失，使用者看截圖才發現。
+
+**規則**：改到任何會被人或程式讀的輸出行（標籤文字、冒號、括號、數字格式）時，同一個改動內：
+1. grep 舊標籤：repo 內＋`~\.claude\skills\*\hooks\`＋vault 的 Cow 相關卡（使用手冊、SOP 卡），
+   列出所有解析或引用處；
+2. 一起改，並用新輸出實跑一次下游（面板看得到數字、不是只看 repo 測試）。
+
+repo 測試抓不到這類壞法——消費者不在 repo 裡。
 
 ---
 
