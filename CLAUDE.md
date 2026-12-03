@@ -26,6 +26,18 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 排程 `Cow OI Snapshot`（09:00，跑 `collector\run_oi_snapshot.bat` → `--year <今年> --push`）
 判斷有沒有跑，看 `LastRunTime` **不要看 `LastTaskResult`**（詳 `_governance\OPS-notes.md`）。
 
+雲端 workflow **不靠 GitHub schedule**（2026-12-03 起；GitHub 排程延遲 6～8 小時、price_alert 曾整天 0 次），
+由外部 cron-job.org 呼叫 `workflow_dispatch`（時區 Asia/Taipei）：
+
+| workflow | 觸發 | 備註 |
+|---|---|---|
+| `daily_line_notify.yml`（戰情） | `0 */6 * * *`＝00/06/12/18 時 | 已無 GitHub cron；時段不可落在 08:00～09:00（日線 08:00 收、collector 09:00 才 push） |
+| `price_alert.yml` | 每小時第 47 分 | GitHub cron 第 17 分保留備援 |
+
+- token：fine-grained、只限 Cow、Actions 讀寫，**2027-12-02 到期**（到期 dispatch 回 401、哨兵全停）。Notion_auto 用另一把。
+- 判斷雲端有沒有跑用 `gh run list`；本機夜間健檢 `~/.claude/nightly/nightly_health.py` 依時段檢查。
+- 改 cron-job.org 時刻 → 同步 `nightly_health.py` 的 `COW_NOTIFY_SLOTS`。方案與回退：vault `Github\Cow\歷程\20261203plan_price_alert外部觸發.md`。
+
 > [!warning] 本 repo 有每日自動 push 通道——**留在本地的 commit 會被它一併送上遠端**
 > `git_push()` 的 commit **已精準鎖在 `db/`**（`git add db/`；`db/` 無變更就直接 return，
 > 不 commit 也不 push），這部分沒問題。問題在最後一步 **`git push` 推的是「整個分支」
