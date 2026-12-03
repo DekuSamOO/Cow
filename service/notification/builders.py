@@ -1063,8 +1063,8 @@ _CARD_KINDS = {
     # kind: (表頭底色, 表頭副標)
     "defense":  ("#C0392B", "1 BTC ROAD 防守"),
     "fuse":     ("#6E2C00", "PREREG 事前保險絲"),
-    "leverage": ("#1F6FB2", "情境一：升槓桿窗口"),
-    "d3":       ("#7D3C98", "情境二：D3 熊底確認"),
+    "leverage": ("#1F6FB2", "情境一：低檔加碼"),
+    "d3":       ("#7D3C98", "情境二：熊市結束"),
     "grid":     ("#B9770E", "網格參數"),
     "hedge":    ("#117A65", "套保"),
     "system":   ("#566573", "哨兵系統狀態"),
@@ -1073,9 +1073,9 @@ _CARD_KINDS = {
 # 依標題行開頭推斷種類（呼叫端沒給 kind 時用；順序＝優先序）
 _CARD_KIND_PREFIXES = (
     ("[哨兵失明]", "system"), ("[狀態鏈斷裂]", "system"), ("🔐", "system"),
-    ("[網格下限", "grid"), ("[D3 網格]", "defense"),
-    ("[D3", "d3"), ("[熊底確認]", "d3"),
-    ("[開啟] 升槓桿", "leverage"), ("[暫停] 升槓桿", "leverage"),
+    ("[網格下限", "grid"), ("[熊市結束網格]", "defense"),
+    ("[熊市結束", "d3"), ("[熊市結束]", "d3"),
+    ("[開啟] 低檔加碼", "leverage"), ("[暫停] 低檔加碼", "leverage"),
     ("[套保", "hedge"), ("🧯", "fuse"),
 )
 
@@ -1084,7 +1084,7 @@ def _card_kind_of(title: str) -> str:
     for prefix, kind in _CARD_KIND_PREFIXES:
         if title.startswith(prefix):
             return kind
-    if title.startswith("[第 ") and "升槓桿" in title:
+    if title.startswith("[第 ") and "低檔加碼" in title:
         return "leverage"
     if title[:1] in ("🛡", "🚨", "⏰", "🔒", "🪜"):
         return "defense"

@@ -225,7 +225,7 @@ def test_leverage_data_gap_is_not_silent(notify, patched_state):
     notify.maybe_send_leverage_window_alert({"ahr999": None, "days_since_ath": None})
     assert len(sent) == 1, "資料缺值時哨兵靜默＝P4 的死法重演"
     text = _flex_text(sent[0][0])
-    assert "哨兵失明" in text and "升槓桿窗口哨兵" in text
+    assert "哨兵失明" in text and "低檔加碼哨兵" in text
     assert "偵測不了" in text, "必須說清楚這不是『偵測到沒事』"
     assert _gap_flag(state_file, "leverage") is True
 
@@ -265,7 +265,7 @@ def test_d3_data_gap_is_not_silent(notify, patched_state):
     state_file, sent = patched_state
     notify.maybe_send_bear_bottom_confirm_alert({"bear_low_since_ath": None,
                                                  "current_price": None})
-    assert len(sent) == 1 and "熊底確認 D3 哨兵" in _flex_text(sent[0][0])
+    assert len(sent) == 1 and "熊市結束哨兵" in _flex_text(sent[0][0])
     assert _gap_flag(state_file, "d3") is True
 
 

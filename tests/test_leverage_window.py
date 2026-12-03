@@ -72,9 +72,9 @@ def test_short_close_does_not_reset_batches():
     st = {}
     st, b1, ev1 = advance_batches(st, True, "2026-09-01", BATCH_DAYS, BATCH_N)
     assert (b1, ev1) == (1, "open")
-    for d in ("2026-09-02", "2026-09-03"):      # 關窗兩天
+    for d in ("2026-09-02", "2026-09-03"):      # 解除兩天
         st, b, ev = advance_batches(st, False, d, BATCH_DAYS, BATCH_N)
-    assert st["lev_batches_sent"] == 1, "關窗不得清掉已投批次"
+    assert st["lev_batches_sent"] == 1, "解除不得清掉已投批次"
     st, b, ev = advance_batches(st, True, "2026-09-04", BATCH_DAYS, BATCH_N)
     assert ev == "reopen" and b is None, "重開不得當成新窗口再發第 1 批"
     assert st["lev_batches_sent"] == 1
@@ -193,13 +193,13 @@ def test_compact_rows_shape_and_width():
                              80_000.0, AHR_MAX, MIN_DAYS,
                              batch_days=BATCH_DAYS, sent=2, batch_count=BATCH_N,
                              signal_days=20)
-    assert "窗口開啟" in open_rows[0] and "2/6" in open_rows[0]
+    assert "成立" in open_rows[0] and "2/6" in open_rows[0]
     for r in open_rows:
         assert _dw(r) <= limit
     # D3 那行必須印出「低點的價與日期」——少了這個錨點，反彈幅度與確認價
     # 都失去參照，讀者會把確認價誤讀成「熊底應該在這個價位」（實際踩過的誤解）
-    assert "58,000" in rows[1] and "06-30" in rows[1], "D3 行缺少低點錨點"
-    assert "87,000" in rows[1], "D3 行缺少確認價（低點 x 1.5）"
+    assert "58,000" in rows[1] and "06-30" in rows[1], "熊市結束行缺少低點錨點"
+    assert "87,000" in rows[1], "熊市結束行缺少確認價（低點 x 1.5）"
 
 
 def test_compact_rows_handles_missing():
@@ -294,7 +294,7 @@ def test_d3_deadlock_false_when_bear_is_deep_enough():
     """夠深的熊市（低點離 ATH 夠遠）不該被誤報成死結。"""
     r = d3_status(45_000.0, 30_000.0, "2026-01-01", 120, cycle_ath=100_000.0)
     assert r["deadlock"] is False
-    assert r["ok"] is True                    # 且此時 D3 本來就該成立
+    assert r["ok"] is True                    # 且此時熊市結束本來就該成立
 
 
 def test_d3_deadlock_is_none_without_cycle_ath():
@@ -360,7 +360,7 @@ def test_first_batch_on_open_also_deduped():
     assert (b, ev) == (1, "open")
     for _ in range(2):
         st, b2, _ev = advance_batches(st, True, "2026-09-01", BATCH_DAYS, BATCH_N)
-        assert b2 is None, "開窗當天的另外兩場不得再發批次"
+        assert b2 is None, "低檔加碼成立當天的另外兩場不得再發批次"
     assert st["lev_batches_sent"] == 1
 
 

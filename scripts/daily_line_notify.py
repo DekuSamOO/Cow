@@ -668,9 +668,9 @@ def _closed_bar_lag_days(closed_date):
 # 去重採本檔既有的「推一次、恢復時清旗標」模式（同 D3 死結告警）：
 # 一天三場不會洗版，連續故障也只提醒一次；資料恢復就清旗標，下次再壞會重推。
 _DATA_GAP_ALERTS = {
-    "leverage": "升槓桿窗口哨兵",
-    "d3": "熊底確認 D3 哨兵",
-    "d3_grid": "D3 網格緩衝哨兵",
+    "leverage": "低檔加碼哨兵",
+    "d3": "熊市結束哨兵",
+    "d3_grid": "熊市結束網格緩衝哨兵",
     "hedge": "套保建倉哨兵",
 }
 
@@ -952,7 +952,7 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
             "leverage",
             f"AHR999＝{data.get('ahr999')!r}／距 ATH 天數＝{data.get('days_since_ath')!r}"
             "（任一為 None 就無法判定兩道閘門）。"
-            "情境一是目前唯一活著的出路，這則哨兵瞎掉＝窗口開了也不會有人通知。",
+            "情境一是目前唯一活著的出路，這則哨兵瞎掉＝低檔加碼成立了也不會有人通知。",
             dry_run=dry_run)
         return
     # 收完日線落後 >1 天＝主源少了一天，AHR999 是舊值（2026-11-20，余力 D 紅隊 D2 No.9；
@@ -962,7 +962,7 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
         _maybe_send_data_gap_alert(
             "leverage",
             f"收完日線最後一筆是 {data.get('ahr999_closed_date')}（落後 {_lag} 天），"
-            "AHR999 是舊值，本場不判定開／關窗與批次。",
+            "AHR999 是舊值，本場不判定成立／解除與批次。",
             dry_run=dry_run)
         return
     _clear_data_gap_flag("leverage", dry_run=dry_run)
@@ -972,34 +972,34 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
     _st0 = _load_escape_state()
     if d3_flag_stale(_st0.get("d3_confirmed"), _st0.get("d3_confirmed_date"), data.get("cycle_ath_date")):
         if dry_run:
-            print(f"[dry-run] D3 旗標屬上一週期（確認 {_st0.get('d3_confirmed_date')} < 新週期起點（新高或減半） "
+            print(f"[dry-run] 熊市結束旗標屬上一週期（確認 {_st0.get('d3_confirmed_date')} < 新週期起點（新高或減半） "
                   f"{data.get('cycle_ath_date')}），會清除（未存檔）")
         else:
             for k in ("d3_confirmed", "d3_confirmed_date", "d3_confirmed_low"):
                 _st0.pop(k, None)
             _save_escape_state(_st0)
-            print(f"! D3 旗標屬上一週期（新週期起點＝新高或減半 {data.get('cycle_ath_date')}），已清除。")
+            print(f"! 熊市結束旗標屬上一週期（新週期起點＝新高或減半 {data.get('cycle_ath_date')}），已清除。")
 
     # 情境一／二互斥（2026-11-20，余力 D 紅隊 D2 No.6）：D3 熊底已確認＝已進情境二，
     # 升槓桿窗口只顯示、不再推批次（剩餘 B 依 SOP 併入情境二 F-2 網格）。
     if _load_escape_state().get("d3_confirmed"):
-        print("OK 熊底確認 D3 已成立（情境二），升槓桿窗口只顯示、不推批次。")
+        print("OK 熊市結束已成立（情境二），低檔加碼只顯示、不推批次。")
         return
 
     # 升槓桿批次也是「只推一次」的計數（lev_batches_sent）：還原到舊／空 state 會重推已投的批次，
     # 或在 lev_window_open=False 的舊 state 上重推「[開啟] 第 1/6 批」（2026-11-20，余力 D 紅隊 D2 No.1）。
     # 斷鏈時整場不前進、不存檔。
-    if _state_chain_broken("升槓桿窗口", dry_run=dry_run):
+    if _state_chain_broken("低檔加碼", dry_run=dry_run):
         return
 
     state = _load_escape_state()
     # 一次性人工校正要在讀 prev_sent 之前套，否則本場的「已投 N 批」文案會是校正前的數字
     state, adj_done, adj_skipped = apply_manual_adjustments(state, LEVERAGE_MANUAL_ADJUSTMENTS)
     for aid in adj_done:
-        print(f"! 升槓桿人工校正 {aid} 已套用：已投 {state.get('lev_batches_sent')} 批、"
+        print(f"! 低檔加碼人工校正 {aid} 已套用：已投 {state.get('lev_batches_sent')} 批、"
               f"訊號日 {state.get('lev_signal_days')}。")
     for aid in adj_skipped:
-        print(f"X 升槓桿人工校正 {aid} 略過：窗口開啟日或已投批數與預期不符，未改狀態。")
+        print(f"X 低檔加碼人工校正 {aid} 略過：成立日或已投批數與預期不符，未改狀態。")
     ahr, dath = gate["ahr"], gate["dath"]
     today = date.today()
     price = data.get("current_price") or 0
@@ -1018,19 +1018,19 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
         """訊息一律以行陣列組裝，換行交給 join——本檔既有慣用法，
         且原始碼不出現反斜線（本檔曾被反斜線逸出咬壞過）。"""
         if dry_run:
-            print(f"[dry-run] 升槓桿哨兵：{lines[0]}（未發送）")
+            print(f"[dry-run] 低檔加碼哨兵：{lines[0]}（未發送）")
             return True
         try:
             send_line_message({"type": "text", "text": "\n".join(lines)})
             return True
         except Exception as e:
-            print(f"X 升槓桿哨兵發送失敗: {e}")
+            print(f"X 低檔加碼哨兵發送失敗: {e}")
             return False
 
     # 發送失敗一律就地 return：state 不存檔，下次執行會重試同一批（不會跳批）
     if event == "open" and batch:
         if not _push([
-            "[開啟] 升槓桿窗口",
+            "[開啟] 低檔加碼",
             f"AHR999 {ahr:.3f} < {LEVERAGE_AHR999_MAX}｜距 ATH {dath} 天 >= {LEVERAGE_MIN_DAYS_FROM_ATH}",
             f"BTC ${price:,.0f}",
             "",
@@ -1042,52 +1042,52 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
             *_plan(1),
         ]):
             return
-        print(f"! 升槓桿窗口開啟（AHR999 {ahr:.3f}／距 ATH {dath} 天），已發第 1 批。")
+        print(f"! 低檔加碼成立（AHR999 {ahr:.3f}／距 ATH {dath} 天），已發第 1 批。")
 
     elif event == "reopen":
-        print(f"OK 升槓桿窗口重開（訊號日 {sig}，已投 {prev_sent}/{n} 批），批次計數延續不重置。")
+        print(f"OK 低檔加碼重新成立（訊號日 {sig}，已投 {prev_sent}/{n} 批），批次計數延續不重置。")
 
     elif event == "batch" and batch:
         if not _push([
-            f"[第 {batch}/{n} 批] 升槓桿窗口",
+            f"[第 {batch}/{n} 批] 低檔加碼",
             f"AHR999 {ahr:.3f}｜距 ATH {dath} 天｜BTC ${price:,.0f}",
-            f"累計訊號日 {sig}（窗口自 {state.get('lev_window_start')} 開啟；期間關窗不重置）",
+            f"累計訊號日 {sig}（自 {state.get('lev_window_start')} 成立；期間解除不重置）",
             "",
             *_plan(batch),
         ]):
             return
-        print(f"! 升槓桿第 {batch}/{n} 批提醒已發送。")
+        print(f"! 低檔加碼第 {batch}/{n} 批提醒已發送。")
 
     elif event == "close":
         why = (f"AHR999 {ahr:.3f} >= {LEVERAGE_AHR999_MAX}"
                if ahr >= LEVERAGE_AHR999_MAX
                else f"距 ATH {dath} 天 < {LEVERAGE_MIN_DAYS_FROM_ATH}")
         if not _push([
-            "[暫停] 升槓桿窗口",
+            "[暫停] 低檔加碼",
             f"{why}｜BTC ${price:,.0f}",
             f"本輪已投 {prev_sent}/{n} 批，累計訊號日 {sig}。",
-            f"批次計數保留不歸零：窗口重開會從第 {prev_sent + 1} 批續投。",
-            "連續關窗超過 90 天才視為換一個熊市階段、計數歸零。",
-            "剩餘 B 先以現貨持有；若 D3 熊底確認比下一個窗口先到 -> 剩餘 B 當天併入情境二 F-2 網格",
+            f"批次計數保留不歸零：重新成立會從第 {prev_sent + 1} 批續投。",
+            "連續未成立超過 90 天才視為換一個熊市階段、計數歸零。",
+            "剩餘 B 先以現貨持有；若熊市結束比下一次低檔加碼先到 -> 剩餘 B 當天併入情境二 F-2 網格",
         ]):
             return
-        print(f"! 升槓桿窗口暫停（{why}），批次計數保留。")
+        print(f"! 低檔加碼暫停（{why}），批次計數保留。")
 
     elif event == "reset":
-        print("OK 升槓桿：連續關窗逾 90 天，批次計數歸零。")
+        print("OK 低檔加碼：連續未成立逾 90 天，批次計數歸零。")
 
     elif gate["ok"]:
         # 窗口開啟中但未到下一批（或六批已發完）——與「窗口未開」語意不同，不可共用文案
         if prev_sent >= n:
-            print(f"OK 升槓桿窗口開啟中，{n} 批已發完，不再提醒。")
+            print(f"OK 低檔加碼成立中，{n} 批已發完，不再提醒。")
         else:
-            print(f"OK 升槓桿窗口開啟中（訊號日 {sig}／下批需 "
+            print(f"OK 低檔加碼成立中（訊號日 {sig}／下批需 "
                   f"{prev_sent * LEVERAGE_BATCH_DAYS}），已投 {prev_sent}/{n} 批。")
 
     else:
         tp = trigger_price(price, ahr, LEVERAGE_AHR999_MAX)
         gap = "" if not tp or not price else f"，需 {(tp / price - 1.0) * 100:+.1f}% -> ${tp:,.0f}"
-        print(f"OK 升槓桿窗口未開（AHR999 {ahr:.3f}／距 ATH {dath} 天{gap}）。")
+        print(f"OK 低檔加碼未成立（AHR999 {ahr:.3f}／距 ATH {dath} 天{gap}）。")
 
     if not dry_run:
         _save_escape_state(state)
@@ -1117,41 +1117,41 @@ def _maybe_send_d3_deadlock_alert(d3: dict, dry_run: bool = False) -> None:
             state.pop(f"{key}_date", None)
             if not dry_run:
                 _save_escape_state(state)
-            print("OK D3 死結已解除（c1 與 c3 恢復有解），旗標已清。")
+            print("OK 熊市結束死結已解除（c1 與 c3 恢復有解），旗標已清。")
         return
 
     if state.get(key):
-        print("OK D3 死結持續中（已推播過，不重複）。")
+        print("OK 熊市結束死結持續中（已推播過，不重複）。")
         return
 
     c3_ceil = d3["cycle_ath"] * (1 + d3["drawdown_req"])
     lines = [
-        "[D3 死結] 情境二目前結構性不可觸發",
+        "[熊市結束死結] 情境二目前結構性不可觸發",
         "",
         f"c1 需 BTC >= ${d3['price_req']:,.0f}（自低點 ${d3['low']:,.0f} 彈 "
         f"+{d3['rebound_req'] * 100:.0f}%）",
         f"c3 需 BTC <= ${c3_ceil:,.0f}（距 cycle ATH ${d3['cycle_ath']:,.0f} "
         f"達 {abs(d3['drawdown_req']) * 100:.0f}%）",
         "",
-        "兩者可行區間是空集合 —— 不管價格走到哪裡，D3 都不會成立。",
+        "兩者可行區間是空集合 —— 不管價格走到哪裡，熊市結束都不會成立。",
         f"要有解，c3 門檻最多只能設到 {d3['deadlock_max_c3'] * 100:.2f}%"
         f"（現行 {abs(d3['drawdown_req']) * 100:.0f}%）。",
         "",
-        "這不是「還在等」，是「等不到」。情境一（AHR999 開窗）是目前唯一活著的出路。",
+        "這不是「還在等」，是「等不到」。情境一（低檔加碼）是目前唯一活著的出路。",
         "完整分析與門檻選項 → vault `1b D3 死結與 c3 門檻研究`",
     ]
     if dry_run:
-        print("[dry-run] D3 死結告警：" + lines[0] + "（未發送）")
+        print("[dry-run] 熊市結束死結告警：" + lines[0] + "（未發送）")
         return
     try:
         send_line_message({"type": "text", "text": "\n".join(lines)})
     except Exception as e:
-        print(f"X D3 死結告警發送失敗: {e}")
+        print(f"X 熊市結束死結告警發送失敗: {e}")
         return
     state[key] = True
     state[f"{key}_date"] = str(date.today())
     _save_escape_state(state)
-    print("! D3 死結告警已推播。")
+    print("! 熊市結束死結告警已推播。")
 
 
 def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> None:
@@ -1206,22 +1206,22 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
     _cl = _st.get("d3_confirmed_low")
     if _st.get("d3_confirmed") and _cl and judge < float(_cl):
         if dry_run:
-            print(f"[dry-run] D3 誤報重置：收盤 {judge:,.0f} < 確認時低點 {float(_cl):,.0f}（未發送）")
+            print(f"[dry-run] 熊市結束誤報重置：收盤 {judge:,.0f} < 確認時低點 {float(_cl):,.0f}（未發送）")
             return
         try:
             send_line_message({"type": "text", "text": "\n".join([
-                "[D3 誤報重置] 熊底確認撤回",
+                "[熊市結束誤報重置] 熊市結束撤回",
                 f"收完日線收盤 ${judge:,.0f} 跌破 {_st.get('d3_confirmed_date')} 確認當時的低點 ${float(_cl):,.0f}。",
-                "依 SOP F-6：那次 D3 視為誤報，情境二暫停；之後以新低點重新判定 c1／c2／c3。",
-                "已開的 D3 網格與注資照 SOP 情境二處理，不因本則自動動作。",
+                "依 SOP F-6：那次熊市結束視為誤報，情境二暫停；之後以新低點重新判定 c1／c2／c3。",
+                "已開的熊市結束網格與注資照 SOP 情境二處理，不因本則自動動作。",
             ])})
         except Exception as e:
-            print(f"X D3 誤報重置推播失敗（不清旗標，下次重試）: {e}")
+            print(f"X 熊市結束誤報重置推播失敗（不清旗標，下次重試）: {e}")
             return
         for k in ("d3_confirmed", "d3_confirmed_date", "d3_confirmed_low"):
             _st.pop(k, None)
         _save_escape_state(_st)
-        print("! D3 誤報重置已推播，旗標已清。")
+        print("! 熊市結束誤報重置已推播，旗標已清。")
         return
 
     # cycle_ath 必傳：沒有它就等於少掉 c3「仍在熊市」閘門（2026-08-25 新增）
@@ -1243,19 +1243,19 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
             f"；⚠️ **死結：c1 與 c3 互斥，情境二目前結構性不可觸發**"
             f"（c1 需 >= ${d3['price_req']:,.0f}，c3 需 <= "
             f"${d3['cycle_ath'] * (1 + d3['drawdown_req']):,.0f}）")
-        print(f"OK 熊底確認 D3 未達成（反彈 {d3['rebound'] * 100:+.1f}%／需 "
+        print(f"OK 熊市結束未達成（反彈 {d3['rebound'] * 100:+.1f}%／需 "
               f"+{d3['rebound_req'] * 100:.0f}%；距低 {d3['days']} 天／需 "
               f"{d3['days_req']}{_c3}{_dl}）。")
         _maybe_send_d3_deadlock_alert(d3, dry_run=dry_run)
         return
 
     # 與套保批次同理：d3_confirmed 也是「只推一次」的旗標，還原到舊 state 會讓它消失。
-    if _state_chain_broken("熊底確認 D3", dry_run=dry_run):
+    if _state_chain_broken("熊市結束", dry_run=dry_run):
         return
 
     state = _load_escape_state()
     if state.get("d3_confirmed"):
-        print("OK 熊底確認 D3 已推播過，不重複。")
+        print("OK 熊市結束已推播過，不重複。")
         return
 
     # lo/price 已在函式開頭 guard 過非 None，d3_grid_plan 這裡必定回傳 dict
@@ -1266,12 +1266,12 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
                          _config.D3_GRID_LIQ_MULT_2X)
 
     lines = [
-        "[熊底確認] D3 成立",
+        "[熊市結束] 已成立",
         f"自 {d3['low_date']} 低點 ${d3['low']:,.0f} 反彈 {d3['rebound'] * 100:+.1f}%"
         f"（需 +{d3['rebound_req'] * 100:.0f}%）",
         f"距最低點 {d3['days']} 天（需 {d3['days_req']}）｜BTC ${price:,.0f}",
         "",
-        "語意：本輪熊市視為結束 -> 升槓桿窗口可能不再開。",
+        "語意：本輪熊市視為結束 -> 低檔加碼可能不再成立。",
         "",
         "動作（2026-08-26 拍板，取代舊版「馬丁全額換現貨」）：",
         "1. 套保機器人若還有未平批次，先到者全平，未建批次取消",
@@ -1285,10 +1285,10 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
         "3. 兩台馬丁繼續跑，不要現在關，當強平緩衝：",
         "   價格跌到「網格 App 實際強平價 x 1.10」時哨兵會另推一則提醒注資",
         "   （開網格後記得把 App 實際強平價填進 config_private.D3_GRID_LIQ_PRICE）",
-        "4. 每月定投維持 10,000 TWD，不因 D3 加碼；分批止盈不設",
+        "4. 每月定投維持 10,000 TWD，不因熊市結束加碼；分批止盈不設",
         "",
         "※ 本輪若情境一已開過窗、B 沒投完（2026-11-12 拍板）：",
-        "   保證金改為「剩餘未投的 B」（屯幣寶已在開窗時關閉、已投批次照跑）；",
+        "   保證金改為「剩餘未投的 B」（屯幣寶已在低檔加碼成立時關閉、已投批次照跑）；",
         "   馬丁若已平倉 -> 沒有緩衝，第 3 點不適用、不用回填 D3_GRID_LIQ_PRICE；",
         "   馬丁若依 SOP 延後、此時還沒平（2026-11-13 拍板）-> 不併入網格，照第 3 點留著當緩衝、照常回填",
         "",
@@ -1297,18 +1297,18 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
         "PREREG 亦要求同步評判四季論存活與否。",
     ]
     if dry_run:
-        print("[dry-run] 熊底確認 D3：" + lines[0] + "（未發送）")
+        print("[dry-run] 熊市結束：" + lines[0] + "（未發送）")
         return
     try:
         send_line_message({"type": "text", "text": "\n".join(lines)})
     except Exception as e:
-        print(f"X 熊底確認 D3 發送失敗: {e}")
+        print(f"X 熊市結束發送失敗: {e}")
         return
     state["d3_confirmed"] = True
     state["d3_confirmed_date"] = str(date.today())
     state["d3_confirmed_low"] = float(lo)          # 誤報重置的基準（F-6）
     _save_escape_state(state)
-    print("! 熊底確認 D3 已推播。")
+    print("! 熊市結束已推播。")
 
 
 def maybe_send_grid_floor_shift_alert(data: dict, dry_run: bool = False) -> None:
@@ -1348,10 +1348,10 @@ def maybe_send_grid_floor_shift_alert(data: dict, dry_run: bool = False) -> None
         "[網格下限下移] 本波低點創新低",
         f"本波低點 ${lo:,.0f}（{data.get('bear_low_date')}），跌破舊參考下限 ${float(prev):,.0f}",
         "",
-        f"下一批／D3 網格下限參考改為 ${floor:,.0f}（往下抓整數，實際由你自訂）",
+        f"下一批／熊市結束網格下限參考改為 ${floor:,.0f}（往下抓整數，實際由你自訂）",
         f"上限參考 ${upper:,.0f}（{grid_upper_label(D3_GRID_STEP, D3_GRID_COUNT)}）",
         "既有網格若下限是舊值：價格已在區間下方，下方買單已全部成交、不再買進（不是強平）",
-        "D3 熊底確認改以新低點重算：c1 價位下移、距低天數歸零",
+        "熊市結束改以新低點重算：c1 價位下移、距低天數歸零",
     ]
     if dry_run:
         print("[dry-run] 網格下限下移：" + lines[0] + "（未發送）")
@@ -1429,12 +1429,12 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     liq = getattr(_config, "D3_GRID_LIQ_PRICE", None)
     price = data.get("current_price")
     if liq is None:
-        print("OK D3 網格緩衝：目前無活躍 D3 網格（D3_GRID_LIQ_PRICE 未設），略過。")
+        print("OK 熊市結束網格緩衝：目前無活躍熊市結束網格（D3_GRID_LIQ_PRICE 未設），略過。")
         return
     if price is None:
         _maybe_send_data_gap_alert(
             "d3_grid",
-            f"有活躍 D3 網格（強平價 ${float(liq):,.0f}）但現價缺值，"
+            f"有活躍熊市結束網格（強平價 ${float(liq):,.0f}）但現價缺值，"
             "無法判定是否跌破緩衝觸發點。",
             dry_run=dry_run)
         return
@@ -1445,16 +1445,16 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     key = f"d3_grid_buffer_triggered@{liq}"
     state = _load_escape_state()
     if state.get(key):
-        print(f"OK D3 網格緩衝：本輪（強平價 ${liq:,.0f}）已推播過，不重複。")
+        print(f"OK 熊市結束網格緩衝：本輪（強平價 ${liq:,.0f}）已推播過，不重複。")
         return
 
     if price > threshold:
-        print(f"OK D3 網格緩衝未觸發：現價 ${price:,.0f} > 門檻 ${threshold:,.0f}"
+        print(f"OK 熊市結束網格緩衝未觸發：現價 ${price:,.0f} > 門檻 ${threshold:,.0f}"
               f"（強平價 ${liq:,.0f} x {_config.D3_GRID_BUFFER_MULT}）。")
         return
 
     lines = [
-        "[D3 網格] 強平緩衝觸發",
+        "[熊市結束網格] 強平緩衝觸發",
         f"現價 ${price:,.0f} <= 門檻 ${threshold:,.0f}"
         f"（網格強平價 ${liq:,.0f} x {_config.D3_GRID_BUFFER_MULT}）",
         "",
@@ -1470,17 +1470,17 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
         "註：這是提醒不是自動執行，注資與回填仍是人工動作。",
     ]
     if dry_run:
-        print("[dry-run] D3 網格緩衝：" + lines[0] + "（未發送）")
+        print("[dry-run] 熊市結束網格緩衝：" + lines[0] + "（未發送）")
         return
     try:
         send_line_message({"type": "text", "text": "\n".join(lines)})
     except Exception as e:
-        print(f"X D3 網格緩衝發送失敗: {e}")
+        print(f"X 熊市結束網格緩衝發送失敗: {e}")
         return
     state[key] = True
     state[f"{key}_date"] = str(date.today())
     _save_escape_state(state)
-    print("! D3 網格緩衝已推播。")
+    print("! 熊市結束網格緩衝已推播。")
 
 
 def maybe_send_hedge_batch_alert(data: dict, dry_run: bool = False) -> None:
@@ -1626,8 +1626,8 @@ def maybe_send_hedge_batch_alert(data: dict, dry_run: bool = False) -> None:
         f"動作：開 {qty} BTC 的**全倉套保**（幣本位 1x 做空）。",
         "不要用分段/網格套保：它是漲上去才逐格賣，跌下來等於沒避險。",
         "",
-        "平倉條件（優先於一切）：AHR999<0.40 開窗、或 D3 熊底確認 -> 全部平倉。",
-        "用途只有一個：保住開窗時的購買力，不是賺資金費。",
+        "平倉條件（優先於一切）：AHR999<0.40 低檔加碼成立、或熊市結束 -> 全部平倉。",
+        "用途只有一個：保住低檔加碼成立時的購買力，不是賺資金費。",
     ]
     if dry_run:
         print(f"[dry-run] 套保建倉第 {n} 批（未發送）")

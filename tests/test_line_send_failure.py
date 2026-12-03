@@ -91,7 +91,7 @@ def _open_window_data(notify):
 def test_leverage_first_batch_not_counted_when_send_fails(notify, line):
     """窗口開啟那場 LINE 失敗 → 不得把第 1 批記成已發（舊版會前進為 1、使用者沒收到）。"""
     notify.maybe_send_leverage_window_alert(_open_window_data(notify))
-    assert line["tries"], "前提：本場確實嘗試推送開窗訊息"
+    assert line["tries"], "前提：本場確實嘗試推送低檔加碼成立訊息"
     st = line["state"]()
     assert not st.get("lev_batches_sent"), "推送失敗卻記成已投第 1 批"
     line["ok"] = True

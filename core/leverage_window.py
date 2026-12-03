@@ -320,36 +320,36 @@ def compact_rows(gate, d3, price, ahr_max, min_days, batch_days=None,
 
     rows = []
     if gate.get("ok") is None:
-        rows.append("  升槓桿哨兵    AHR999/距ATH 缺值，無法判定")
+        rows.append("  低檔加碼哨兵  AHR999/距ATH 缺值，無法判定")
     else:
         tp = trigger_price(price, gate["ahr"], ahr_max)
         if gate["ok"]:
             # 開窗態的尾段必須夠短：兩欄面板把版面下限壓在 2*_MIN_COL_W+2，
             # 這兩行是塞在「即時行情」全寬區的閒置橫向空間裡，超寬就會撐開整個畫面。
-            tail = "窗口開啟"
+            tail = "成立"
             if sent is not None and batch_count:
                 tail += " {}/{}批".format(sent, batch_count)
             if signal_days is not None and batch_days:
                 tail += "  訊號日 {}/{}".format(
                     signal_days, (sent or 0) * batch_days)
         elif tp and price:
-            tail = "窗口關閉  需 {:+.1f}% -> ${:,.0f}".format(
+            tail = "未成立  需 {:+.1f}% -> ${:,.0f}".format(
                 (tp / price - 1.0) * 100.0, tp)
         else:
-            tail = "窗口關閉"
+            tail = "未成立"
         rows.append(
-            "  升槓桿哨兵    AHR999 {:.3f} [{}]<{:.2f}   距ATH {}天 [{}]>={}   {}".format(
+            "  低檔加碼哨兵  AHR999 {:.3f} [{}]<{:.2f}   距ATH {}天 [{}]>={}   {}".format(
                 gate["ahr"], ok(gate["g1"]), ahr_max,
                 gate["dath"], ok(gate["g2"]), min_days, tail))
     if d3.get("ok") is None:
-        rows.append("  熊底確認 D3   低點資料不足")
+        rows.append("  熊市結束      低點資料不足")
     else:
         # 一定要把「低點的價與日期」印出來：反彈幅度與 price_req 都是相對它算的，
         # 少了這個錨點，讀者會把 price_req 誤讀成「熊底要在這個價位」（實際是
         # 「站上這個價才算確認那個低點是真底」）。2026-08-25 使用者實際踩過這個誤解。
         d = d3.get("low_date") or ""
         rows.append(
-            "  熊底確認 D3   低點 ${:,.0f} ({})  自低點 {:+.1f}% [{}]>=+{:.0f}%"
+            "  熊市結束      低點 ${:,.0f} ({})  自低點 {:+.1f}% [{}]>=+{:.0f}%"
             "（需 ${:,.0f}）  距今 {}天 [{}]>={}".format(
                 d3["low"], d[5:] if len(d) >= 10 else d,
                 d3["rebound"] * 100, ok(d3["c1"]), d3["rebound_req"] * 100,

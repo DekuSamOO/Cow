@@ -146,12 +146,12 @@ def main():
                % (HEDGE_G3_PEAK, last_hot, premise_until))
     out.append("")
 
-    out.append("[開窗／D3 出場閘門]")
+    out.append("[低檔加碼／熊市結束閘門]")
     out.append("  AHR999 <0.40 ? %s" % _cmp_lt(data.get("ahr999"), 0.40))
     out.append("  距 ATH >=300 天 ? %s" % _cmp_ge(data.get("days_since_ath"), 300))
-    out.append("  窗口狀態（state）: lev_window_open=%s, lev_closed_days=%s"
+    out.append("  低檔加碼狀態（state）: lev_window_open=%s, lev_closed_days=%s"
                % (state.get("lev_window_open"), state.get("lev_closed_days")))
-    out.append("  D3 已確認 ? %s" % bool(state.get("d3_confirmed")))
+    out.append("  熊市結束已確認 ? %s" % bool(state.get("d3_confirmed")))
     out.append("  本波低點: %s @ %s（距今 %s 天）"
                % (data.get("bear_low_since_ath"), data.get("bear_low_date"),
                   data.get("days_since_bear_low")))

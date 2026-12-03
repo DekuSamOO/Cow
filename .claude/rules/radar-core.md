@@ -83,6 +83,6 @@ estimated_price = 10 ** (2.68 + 0.00057 * days_since_genesis)
   防守階梯，等於要用階梯的那一刻才發現它早就壞了。
 - **偵測器「取不到資料」時不可靜默**——那和「偵測到沒事」是兩件事。現行機制：
   `daily_line_notify._maybe_send_data_gap_alert`／`_clear_data_gap_flag`，套用在會影響下單的
-  四個哨兵（升槓桿窗口／熊底 D3／D3 網格緩衝／套保建倉）；推一次、恢復清旗標，一天三場不洗版。
+  四個哨兵（低檔加碼／熊市結束／熊市結束網格緩衝／套保建倉）；推一次、恢復清旗標，一天三場不洗版。
   逃頂雷達與合成行動刻意不納入（SOP 附錄 F-4：不作賣出依據）。
   紅線測試：`tests/test_alert_logic.py`、`tests/test_hedge_batch_alert.py`。

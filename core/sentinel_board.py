@@ -307,20 +307,20 @@ def sentinel_rows(top_score: Optional[int] = None,
         g1 = "✅" if gate.get("g1") else "✕"
         g2 = "✅" if gate.get("g2") else "✕"
         # ahr/dath 缺值時走下面的「—」分支：不可在 f-string 直接格式化 None（獨立檢核 🟡 No.10）
-        rows.append(f"3 升槓桿窗口  AHR999 {float(gate['ahr']):.3f}{g1}  距ATH {gate.get('dath')}天{g2}"
-                    + ("  🟢 開窗中" if gate.get("ok") else "  ⚪ 未開"))
+        rows.append(f"3 低檔加碼  AHR999 {float(gate['ahr']):.3f}{g1}  距ATH {gate.get('dath')}天{g2}"
+                    + ("  🟢 成立中" if gate.get("ok") else "  ⚪ 未成立"))
     else:
-        rows.append("3 升槓桿窗口  —")
+        rows.append("3 低檔加碼  —")
 
     # 4 熊底確認 D3（含 2026-08-25 新增的 c3「仍在熊市」閘門）
     if d3 and d3.get("ok") is not None:
         c1 = "✅" if d3.get("c1") else "✕"
         c2 = "✅" if d3.get("c2") else "✕"
         c3 = "" if d3.get("c3", True) else "  ⚠c3未過(距ATH太近)"
-        rows.append(f"4 熊底確認D3  反彈 {d3.get('rebound', 0) * 100:+.1f}%{c1}"
+        rows.append(f"4 熊市結束  反彈 {d3.get('rebound', 0) * 100:+.1f}%{c1}"
                     f"  距低 {d3.get('days', 0)}天{c2}{c3}  {_mark(st.get('d3_confirmed'), unavailable)}")
     else:
-        rows.append("4 熊底確認D3  —  " + _mark(st.get("d3_confirmed"), unavailable))
+        rows.append("4 熊市結束  —  " + _mark(st.get("d3_confirmed"), unavailable))
 
     # 5 套保建倉（G3 前提 + 三批）
     if rsi14 is not None and rsi_peak is not None:
@@ -384,12 +384,12 @@ def sentinel_compact(top_score=None, gate=None, d3=None,
     except Exception:
         floor = None
     esc = f"逃頂 {top_score}/{floor}{tick(top_score >= floor)}"         if (top_score is not None and floor is not None) else "逃頂 —"
-    win = f"窗口 {tick(gate.get('ok'))}" if gate and gate.get("ok") is not None else "窗口 —"
+    win = f"加碼 {tick(gate.get('ok'))}" if gate and gate.get("ok") is not None else "加碼 —"
     if d3 and d3.get("ok") is not None:
         bear = "" if d3.get("c3", True) else "⚠近ATH"
-        d3s = f"D3 {tick(d3.get('ok'))}({d3.get('rebound', 0) * 100:+.0f}%/{d3.get('days', 0)}天){bear}"
+        d3s = f"熊市結束 {tick(d3.get('ok'))}({d3.get('rebound', 0) * 100:+.0f}%/{d3.get('days', 0)}天){bear}"
     else:
-        d3s = "D3 —"
+        d3s = "熊市結束 —"
 
     # 第二行：純狀態類（不會有即時條件）+ 狀態來源
     if unavailable:

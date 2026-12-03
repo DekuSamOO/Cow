@@ -84,7 +84,7 @@ def test_d3_intraday_spike_does_not_confirm(notify, env, monkeypatch):
     sent, texts, load, _ = env
     monkeypatch.setattr(notify, "_state_chain_broken", lambda *a, **k: False)
     notify.maybe_send_bear_bottom_confirm_alert(_d3_data(judge_close=58_000.0))
-    assert not any("熊底確認" in t and "D3 成立" in t for t in texts()), "現價插針不得推熊底確認"
+    assert not any("熊市結束" in t and "[熊市結束] 已成立" in t for t in texts()), "現價插針不得推熊市結束"
     assert not load().get("d3_confirmed")
 
 
@@ -92,7 +92,7 @@ def test_d3_confirms_on_closed_close(notify, env, monkeypatch):
     sent, texts, load, _ = env
     monkeypatch.setattr(notify, "_state_chain_broken", lambda *a, **k: False)
     notify.maybe_send_bear_bottom_confirm_alert(_d3_data(judge_close=61_000.0, current=59_000.0))
-    assert any("D3 成立" in t for t in texts()), "收盤已確認就要推（即使現價回落）"
+    assert any("[熊市結束] 已成立" in t for t in texts()), "收盤已確認就要推（即使現價回落）"
     assert load().get("d3_confirmed") is True
 
 
@@ -121,7 +121,7 @@ def test_leverage_blocked_on_stale_state(notify, env, monkeypatch):
     notify.maybe_send_leverage_window_alert(_lev_open())
     t = texts()
     assert any("狀態鏈斷裂" in x for x in t), "舊 state 必須告警"
-    assert not any("[開啟] 升槓桿窗口" in x for x in t), "舊 state 上不得推開窗第 1 批"
+    assert not any("[開啟] 低檔加碼" in x for x in t), "舊 state 上不得推低檔加碼成立第 1 批"
     assert not load().get("lev_batches_sent"), "斷鏈時批次計數不得前進"
 
 
@@ -131,7 +131,7 @@ def test_leverage_blocked_on_restore_failure_with_empty_state(notify, env, monke
     notify.maybe_send_leverage_window_alert(_lev_open())
     t = texts()
     assert any("狀態鏈斷裂" in x and "空狀態" in x for x in t), "還原失敗必須告警，不可當第一次跑"
-    assert not any("[開啟] 升槓桿窗口" in x for x in t)
+    assert not any("[開啟] 低檔加碼" in x for x in t)
     assert not load().get("lev_batches_sent")
 
 
@@ -139,7 +139,7 @@ def test_leverage_first_run_empty_state_still_opens(notify, env):
     """真的查無 artifact（第一次跑）＝合法空 state，照常開窗（不可被新守門誤擋）。"""
     sent, texts, load, _ = env
     notify.maybe_send_leverage_window_alert(_lev_open())
-    assert any("[開啟] 升槓桿窗口" in x for x in texts())
+    assert any("[開啟] 低檔加碼" in x for x in texts())
     assert load().get("lev_batches_sent") == 1
 
 
@@ -154,14 +154,14 @@ def test_leverage_stale_closed_bar_is_data_gap(notify, env):
     notify.maybe_send_leverage_window_alert({**_lev_open(), "ahr999_closed_date": _ago(3)})
     t = texts()
     assert any("哨兵失明" in x and "落後 3 天" in x for x in t)
-    assert not any("[開啟] 升槓桿窗口" in x for x in t)
+    assert not any("[開啟] 低檔加碼" in x for x in t)
     assert not load().get("lev_batches_sent")
 
 
 def test_leverage_fresh_closed_bar_opens(notify, env):
     sent, texts, load, _ = env
     notify.maybe_send_leverage_window_alert({**_lev_open(), "ahr999_closed_date": _ago(1)})
-    assert any("[開啟] 升槓桿窗口" in x for x in texts())
+    assert any("[開啟] 低檔加碼" in x for x in texts())
 
 
 def test_d3_stale_closed_bar_is_data_gap(notify, env, monkeypatch):
@@ -178,7 +178,7 @@ def test_leverage_silent_after_d3_confirmed(notify, env):
     sent, texts, load, state_file = env
     state_file.write_text(json.dumps({"d3_confirmed": True}), encoding="utf-8")
     notify.maybe_send_leverage_window_alert(_lev_open())
-    assert not any("升槓桿窗口" in x for x in texts())
+    assert not any("低檔加碼" in x for x in texts())
     assert not load().get("lev_batches_sent")
 
 
@@ -197,7 +197,7 @@ def test_d3_false_alarm_reset_when_close_breaks_confirmed_low(notify, env, monke
     state_file.write_text(json.dumps({"d3_confirmed": True, "d3_confirmed_date": "2026-01-01",
                                       "d3_confirmed_low": 40_000.0}), encoding="utf-8")
     notify.maybe_send_bear_bottom_confirm_alert(_d3_data(judge_close=39_000.0))
-    assert any("D3 誤報重置" in x for x in texts())
+    assert any("熊市結束誤報重置" in x for x in texts())
     st = load()
     assert "d3_confirmed" not in st and "d3_confirmed_low" not in st
 

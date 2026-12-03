@@ -105,9 +105,9 @@ def test_row_padding_closes_border_with_narrow_symbols():
     from core.term_ui import _dw, _row
     W = 100
     for content in (
-        "  LINE 哨兵     逃頂 11/45✕  窗口 ✕  D3 ✕(+35%/57天)  套保 0/3(下批RSI<65)",
+        "  LINE 哨兵     逃頂 11/45✕  加碼 ✕  熊市結束 ✕(+35%/57天)  套保 0/3(下批RSI<65)",
         "  哨兵狀態      行動 —｜週報 —｜馬丁 —",
-        "  升槓桿哨兵    AHR999 0.529 [--]<0.40   ⚠ 已逾2h未更新",
+        "  低檔加碼哨兵  AHR999 0.529 [--]<0.40   ⚠ 已逾2h未更新",
     ):
         assert _dw(_row(content, W)) == W + 2, \
             f"補白後寬度 {_dw(_row(content, W))} != {W + 2}：{content!r}"

@@ -38,15 +38,15 @@ def _header_color(msg):
 
 
 @pytest.mark.parametrize("title,kind", [
-    ("[開啟] 升槓桿窗口", "leverage"),
-    ("[第 3/6 批] 升槓桿窗口", "leverage"),
-    ("[暫停] 升槓桿窗口", "leverage"),
-    ("[熊底確認] D3 成立", "d3"),
-    ("[D3 死結] 情境二目前結構性不可觸發", "d3"),
-    ("[D3 網格] 強平緩衝觸發", "defense"),
+    ("[開啟] 低檔加碼", "leverage"),
+    ("[第 3/6 批] 低檔加碼", "leverage"),
+    ("[暫停] 低檔加碼", "leverage"),
+    ("[熊市結束] 已成立", "d3"),
+    ("[熊市結束死結] 情境二目前結構性不可觸發", "d3"),
+    ("[熊市結束網格] 強平緩衝觸發", "defense"),
     ("[網格下限下移] 本波低點創新低", "grid"),
     ("[套保建倉] 第 1 批觸發", "hedge"),
-    ("[哨兵失明] 升槓桿窗口哨兵 取不到資料", "system"),
+    ("[哨兵失明] 低檔加碼哨兵 取不到資料", "system"),
     ("[狀態鏈斷裂] 哨兵還原到的是舊狀態", "system"),
     ("🔐 防守 config 同步驗證", "system"),
     ("🧯 PREREG 事前保險絲：BTC $1 跌破", "fuse"),
@@ -67,7 +67,7 @@ def test_explicit_kind_overrides_inference():
 
 
 def test_every_line_survives_and_markdown_is_stripped():
-    msg = build_text_card_flex(_j("[第 3/6 批] 升槓桿窗口", "AHR999 0.283", "",
+    msg = build_text_card_flex(_j("[第 3/6 批] 低檔加碼", "AHR999 0.283", "",
                                   "**不要建倉**，等下一根", "  縮排說明", "━━━━━━",
                                   "※ 附註", "最後一行"))
     body = " ".join(_texts(msg["contents"]["body"]))

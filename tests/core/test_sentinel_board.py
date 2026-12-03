@@ -28,7 +28,7 @@ def test_unreadable_state_is_not_reported_as_no_record(tmp_path, monkeypatch):
     for i in (1, 5):                             # 2 行動翻轉 / 6 週報（index 1,5）
         assert "尚無紀錄" not in rows[i], f"讀不到狀態卻宣稱沒紀錄：{rows[i]}"
         assert "讀不到" in rows[i]
-    assert "狀態未知" in rows[3]                  # 4 熊底 D3 不得說「待命」
+    assert "狀態未知" in rows[3]                  # 4 熊市結束不得說「待命」
     assert "已建 ?/3" in rows[4]                  # 5 套保批次不得說 0/3
     assert any("不可信" in r for r in rows)
 
@@ -155,5 +155,5 @@ def test_compact_view_label_column_is_aligned():
 def test_compact_view_labels_match_dashboard_convention():
     """與 BTC_WATCH 即時行情區的既有標籤同寬——這是「對齊」的真正定義來源。"""
     from core.term_ui import _dw
-    for lab in ("  現價          ", "  資金費率      ", "  升槓桿哨兵    ", "  熊底確認 D3   "):
+    for lab in ("  現價          ", "  資金費率      ", "  低檔加碼哨兵  ", "  熊市結束      "):
         assert _dw(lab) == 16, f"基準標籤 {lab!r} 寬 {_dw(lab)}，慣例已變請同步更新測試"
