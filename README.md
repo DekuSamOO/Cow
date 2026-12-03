@@ -15,7 +15,7 @@
 | 3 | 💰 雙幣理財 | Black-Scholes APY 試算、行權價梯形視覺化、Delta 風險估算、動態無風險利率 |
 | 4 | ⏳ 時光機回測 | 自訂區間波段 PnL（可調參數滑桿 + 🔬 最佳參數搜尋，並行加速）、雙幣滾倉回測、牛市雷達準確度驗證（含 MA50 視覺化）、**📈 多週期回測（日線宏觀過濾 + 15m 精確進場，防先視偏誤）**、**🚀 Walk-Forward 無先視回測（逐日推進，可選簡化或六層進階出場機制）** |
 | 📰 | 加密新聞輿情 | Dashboard 速覽下方：CryptoCompare/Cointelegraph/CoinDesk/Decrypt 多來源聚合去重、**Gemini 中文化標題＋小結**、AI 情緒燈號、分類 filter、CoinGecko 24h 熱搜 |
-| 🤖 | 決策速報推播 | 透過 GitHub Actions 每日三時段 (台灣 **09:23 / 13:39 / 18:27**) 自動抓取大盤與指標數據，發送高質感 Flex Message 決策面板至 LINE（含**新聞輿情區塊**）|
+| 🤖 | 決策速報推播 | 透過 GitHub Actions（cron-job.org 準時觸發）每日三時段 (台灣 **09:23 / 13:39 / 18:27**) 自動抓取大盤與指標數據，發送高質感 Flex Message 決策面板至 LINE（含**新聞輿情區塊**）|
 
 ---
 
@@ -419,7 +419,7 @@ tests/
 # 2. 本地測試 Flex Message 排版（經推播閘門：本機預設只印摘要不送；要真送須明確 DRY_RUN=0）
 python scripts/test_flex_message.py
 
-# 3. 推送後 GitHub Actions 將在每日 09:23 / 13:39 / 18:27（台灣時間）三時段自動發送
+# 3. 推送後由 cron-job.org 在每日 09:23 / 13:39 / 18:27（台灣時間）觸發 GitHub Actions 自動發送
 ```
 
 ---
@@ -460,15 +460,16 @@ streamlit run app.py
 
 本功能將每日市場快照升級為「決策輔助面板」，透過 GitHub Actions 定時觸發，無需本機常駐即可自動發送高質感 LINE Flex Message。
 
-**三時段排程：** 已在 `.github/workflows/daily_line_notify.yml` 中設定每日自動執行（沿用畸零分鐘避開免費版 Actions 整點壅塞、調早避免延遲拖到深夜）：
-- UTC 01:23（台灣時間 **09:23**）— 早盤決策參考（2026-09-16 由 08:23 改；本機 collector 09:00 才 push 當日 15m DB，08:23 那場讀不到剛收完的日線）
-- UTC 05:39（台灣時間 **13:39**）— 午後盤勢確認
-- UTC 10:27（台灣時間 **18:27**）— 傍晚收盤總結
+**三時段排程：** 2026-12-03 起由外部 **cron-job.org** 準時呼叫 `workflow_dispatch` 觸發（工作時區 Asia/Taipei），`daily_line_notify.yml` 已不設 GitHub `schedule`——近 30 天 GitHub 排程三場實際都晚 6～8 小時（早場常下午才到）。`price_alert.yml` 同樣由 cron-job.org 每小時第 47 分觸發，GitHub cron 第 17 分留作備援。
+- 台灣時間 **09:23** — 早盤決策參考（不可早於 09:00：本機 collector 09:00 才 push 當日 15m DB，2026-09-16 套保第 3 批曾因早場讀到前一天 DB 漏推）
+- 台灣時間 **13:39** — 午後盤勢確認
+- 台灣時間 **18:27** — 傍晚收盤總結；週日這場加推週報（dispatch 時 `CRON_SCHEDULE` 為空，週報閘門以「週日且台北 ≥17 點」放行）
+- 監控：本機夜間健檢 `~/.claude/nightly/nightly_health.py` 依時段檢查有沒有跑、workflow 有沒有被停用。回退＝加回三行 cron（UTC `23 1`／`39 5`／`27 10`）並停用 cron-job.org 三支工作。
 
 **設定步驟：**
 1. GitHub Repo → **Settings → Secrets and variables → Actions**
 2. 新增 `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`，以及 `GOOGLE_API_KEY`（新聞中文化；未設則推播新聞顯示英文標題）；另需 `DEFENSE_CONFIG_JSON`（防守數字，格式見 `config_private.py.example`，`daily_line_notify.yml` 與 `price_alert.yml` 皆讀），`price_alert.yml` 另可設選填的 `DEFENSE_LINE_CHANNEL_ACCESS_TOKEN`／`DEFENSE_LINE_USER_ID`（防守警報專用頻道）。
-3. 推送後 Actions 將依排程自動執行，亦可手動觸發 `workflow_dispatch` 測試。
+3. 推送後由 cron-job.org 依上列時刻觸發（需一把只限本 repo、Actions 讀寫的 fine-grained PAT，貼在 cron-job.org 工作的 `Authorization` 標頭），亦可手動觸發 `workflow_dispatch` 測試。
 4. **Streamlit Cloud** 網頁版若要中文新聞，另需在 App settings → Secrets 加 `GOOGLE_API_KEY = "..."`。
 
 **失敗告警：** `daily_line_notify.yml` 與 `price_alert.yml` 任一步驟失敗時，會以 `if: failure()` step 直接 curl 推送 LINE 文字告警（含 run 連結），避免排程靜默失敗無人知。`daily_line_notify.py`／`price_alert.py` 的 LINE 推送最終失敗時，腳本**不直接 exit 1**（那會跳過上傳 state，同場已推過的「只推一次」旗標沒上傳 → 下一場重複推播），改寫 `line_send_failures.txt`，由 `Fail if any LINE push failed` 步驟在**上傳 state 之後**判 job 失敗；失敗那則因 state 未前進，下一場自動重送。每日 Flex 卡片另在本機 OI 快照 >2 天未更新時顯示「⚠️ OI 快照已 N 天未更新」健康警告。
@@ -512,6 +513,12 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.76 (2026-12-03)
+**排程改由 cron-job.org 準時觸發：GitHub schedule 延遲 6～8 小時、price_alert 12-02 整天 0 次。**
+
+- **ci(schedule)**: `daily_line_notify.yml` 移除 GitHub `schedule`（三行 cron），只留 `workflow_dispatch`，由 cron-job.org 於台北 09:23／13:39／18:27 呼叫。依據：近 30 天三場實際觸發落在台北 15～17、20～23、00～04 時（每場晚 6～8 小時）；`price_alert` 每日觸發 10 月 4～7 次→12-01 1 次→12-02 0 次（約 40 小時停擺，12-03 workflow disable→enable 並改 cron-job.org 每小時第 47 分 dispatch，GitHub cron 第 17 分保留備援）。程式未改：週報閘門對 dispatch（`CRON_SCHEDULE` 空）本就以「週日且台北 ≥17 點」放行。
+- **ops**: 本機夜間健檢改依時段檢查 `daily_line_notify`（最近一個過 40 分寬限的場次之後要有 run）、加查 workflow 是否被停用；`price_alert` 門檻 3 小時。方案與回退：vault `Github/Cow/歷程/20261203plan_price_alert外部觸發.md`。
 
 ### v3.75 (2026-12-02)
 **watcher 異族審查 12 項修正：籌碼空殼不再覆寫、首抓網路錯誤可重試、告警狀態兩階段提交。**（審查 No.1～No.11、No.13；No.12 屬策略口徑未改）

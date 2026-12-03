@@ -1,21 +1,15 @@
 name: Daily LINE Notifier
 
 on:
-  schedule:
-    # GitHub Actions 使用 UTC 時間 (台灣時間 = UTC + 8小時)
-    # 註：免費版 Actions 整點壅塞易發不出去，沿用原畸零分鐘 23/39/27；只把小時調早避免最後一則拖到深夜
-    # 台灣時間早上 09:23 -> UTC 01:23
-    # 2026-09-16 由 08:23 改為 09:23（只調小時、保留畸零分鐘 23，憲法第 6 條）：
-    # 本機 collector 台北 09:00 才把當日 15m DB push 上來，08:23 那場 checkout 到的是前一天那份，
-    # **結構上讀不到剛在台北 08:00 收完的那根日線**——2026-09-16 套保第 3 批就是這樣沒被推到
-    # （09-15 收完 RSI 48.26／48.15 <50，哨兵讀到的卻是更舊的值）。改到 09:23 讓早場判得到當日收盤。
-    - cron: '23 1 * * *'
-    # 台灣時間下午 13:39 -> UTC 05:39
-    - cron: '39 5 * * *'
-    # 台灣時間傍晚 18:27 -> UTC 10:27
-    - cron: '27 10 * * *'
-  # 允許在 GitHub Actions 頁面上手動觸發測試
-  workflow_dispatch: 
+  # 2026-12-03 起不用 GitHub schedule：近 30 天三場實際都晚 6～8 小時（早場常下午才到）。
+  # 改由 cron-job.org 準時 dispatch（Asia/Taipei）09:23／13:39／18:27，時刻沿用原排程：
+  #   09:23：本機 collector 台北 09:00 才 push 當日 15m DB，早場不可早於此（2026-09-16 套保第 3 批漏推教訓）
+  #   18:27：週日這場會加推週報——dispatch 時 CRON_SCHEDULE 為空，scripts/daily_line_notify.py 的週報閘門
+  #          以「週日且台北 ≥17 點」放行（見 maybe_send_weekly_summary），一天只有這場符合
+  # 方案與回退：vault Github/Cow/歷程/20261203plan_price_alert外部觸發.md；
+  # 監控：~/.claude/nightly/nightly_health.py 依時段檢查。
+  # 回退＝加回 schedule 三行 cron（'23 1 * * *'、'39 5 * * *'、'27 10 * * *'），並停用 cron-job.org 三支工作。
+  workflow_dispatch:
 
 # 2026-11-20（余力 D 紅隊 D2 No.3）：同一時間只跑一場，手動 dispatch 撞上排程時排隊、不平行，
 # 否則兩場還原同一份 state、各推一次「只推一次」的指示（雙推）。不取消進行中的那場。
