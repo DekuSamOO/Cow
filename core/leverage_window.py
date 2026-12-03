@@ -45,7 +45,7 @@ BEAR_DRAWDOWN = 0.30     # 「自 ATH 已跌逾 30%」之後才開始評判熊�
 #   * 歷史觸發集合：20% 下為 2019-04-02／2020-04-02／2023-02-19／2024-02-20，
 #     多出的 2024-02-20 是 2023-02-19 確認後 456 天的重複觸發，生產端 `d3_confirmed`
 #     只推一次，擋不擋都無害。
-# 完整證據 → vault `Literature Note\\01 Crypto\\1b D3 死結與 c3 門檻研究.md`。
+# 完整證據 → vault `Literature Note\\01 Crypto\\1b 熊市結束死結與 c3 門檻研究.md`。
 D3_TRIGGER_DRAWDOWN = 0.20
 
 
@@ -266,7 +266,7 @@ def d3_status(current_price, low_since, low_date_iso, days_since_low,
     而生產端只推一次 —— **門檻改了，實際動作的那一次沒變**。
     且整條曲線的台階由**單一事件**（2021-10-18 誤報）決定、n=4 週期，
     這個樣本數不足以分辨 20%/25%/30%。故改用結構理由（死結頻率 vs 誤報邊際）選 20%。
-    完整掃描 → vault `Literature Note\\01 Crypto\\1b D3 死結與 c3 門檻研究.md`。
+    完整掃描 → vault `Literature Note\\01 Crypto\\1b 熊市結束死結與 c3 門檻研究.md`。
 
     cycle_ath=None → 不套用 c3（向後相容；但生產端一律要傳，否則等於沒有這道閘門）。
     """

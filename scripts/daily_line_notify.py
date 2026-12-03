@@ -931,7 +931,7 @@ _WEEKLY_CRON = "27 10 * * *"   # 台灣 18:27 場次（與 daily_line_notify.yml
 def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
     """升槓桿窗口哨兵（2026-08-23 立）：AHR999 與距 ATH 兩道閘門同時成立才開窗。
 
-    正本：vault「1a BTC部位SOP」情境一（閘門證據「1b 要開槓桿時間點策略研究」、分批證據「1b 開窗後分批執行研究」）。三種推播：
+    正本：vault「1a BTC部位SOP」情境一（閘門證據「1b 要開槓桿時間點策略研究」、分批證據「1b 低檔加碼分批執行研究」）。三種推播：
       1. 窗口開啟（關→開）：發第 1 批指示
       2. 窗口開啟中且距上批 >= LEVERAGE_BATCH_DAYS：發第 N 批（至多 LEVERAGE_BATCH_COUNT 批）
       3. 窗口關閉（開→關）：發收尾，剩餘批次留到下一個窗口（回測：停止優於補完）
@@ -1103,7 +1103,7 @@ def _maybe_send_d3_deadlock_alert(d3: dict, dry_run: bool = False) -> None:
     2025-11-20 起的這一段到 2026-09-04 已連續 288 天，**從未被任何一則推播提過**。
 
     這是**揭露不是判定**：不改 D3 的 ok，只讓使用者知道情境二這條路現在是斷的，
-    以便決定要不要調 c3 門檻（分析見 vault `1b D3 死結與 c3 門檻研究`）。
+    以便決定要不要調 c3 門檻（分析見 vault `1b 熊市結束死結與 c3 門檻研究`）。
 
     去重：狀態存 escape_alert_state.json 的 `d3_deadlock_warned`，
     **死結解除時清旗標**——下一次再發生會重新推，不會因為推過一次就永久靜音。
@@ -1138,7 +1138,7 @@ def _maybe_send_d3_deadlock_alert(d3: dict, dry_run: bool = False) -> None:
         f"（現行 {abs(d3['drawdown_req']) * 100:.0f}%）。",
         "",
         "這不是「還在等」，是「等不到」。情境一（低檔加碼）是目前唯一活著的出路。",
-        "完整分析與門檻選項 → vault `1b D3 死結與 c3 門檻研究`",
+        "完整分析與門檻選項 → vault `1b 熊市結束死結與 c3 門檻研究`",
     ]
     if dry_run:
         print("[dry-run] 熊市結束死結告警：" + lines[0] + "（未發送）")
