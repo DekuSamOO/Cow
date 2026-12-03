@@ -2,13 +2,13 @@ name: Daily LINE Notifier
 
 on:
   # 2026-12-03 起不用 GitHub schedule：近 30 天三場實際都晚 6～8 小時（早場常下午才到）。
-  # 改由 cron-job.org 準時 dispatch（Asia/Taipei）09:23／13:39／18:27，時刻沿用原排程：
-  #   09:23：本機 collector 台北 09:00 才 push 當日 15m DB，早場不可早於此（2026-09-16 套保第 3 批漏推教訓）
-  #   18:27：週日這場會加推週報——dispatch 時 CRON_SCHEDULE 為空，scripts/daily_line_notify.py 的週報閘門
+  # 改由 cron-job.org 單一工作準時 dispatch，每 6 小時：crontab `0 */6 * * *`（Asia/Taipei＝00:00／06:00／12:00／18:00）：
+  #   時段不可落在 08:00～09:00：日線 08:00 收、本機 collector 09:00 才 push 當日 15m DB（2026-09-16 套保第 3 批曾因 08:23 場讀到前一天 DB 漏推）；當日收盤由 12:00 場起判得到
+  #   18:00：週日這場會加推週報——dispatch 時 CRON_SCHEDULE 為空，scripts/daily_line_notify.py 的週報閘門
   #          以「週日且台北 ≥17 點」放行（見 maybe_send_weekly_summary），一天只有這場符合
   # 方案與回退：vault Github/Cow/歷程/20261203plan_price_alert外部觸發.md；
   # 監控：~/.claude/nightly/nightly_health.py 依時段檢查。
-  # 回退＝加回 schedule 三行 cron（'23 1 * * *'、'39 5 * * *'、'27 10 * * *'），並停用 cron-job.org 三支工作。
+  # 回退＝加回 schedule 三行 cron（'23 1 * * *'、'39 5 * * *'、'27 10 * * *'＝舊 09:23／13:39／18:27），並停用 cron-job.org 戰情工作。
   workflow_dispatch:
 
 # 2026-11-20（余力 D 紅隊 D2 No.3）：同一時間只跑一場，手動 dispatch 撞上排程時排隊、不平行，
