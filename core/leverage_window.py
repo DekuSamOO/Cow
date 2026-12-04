@@ -407,14 +407,17 @@ def batch_plan_lines(low, batch, n, round_usd, grid_step, grid_count):
                      f"{int(grid_count)} 格＝{int(grid_count) - 1} 個間距，等比）")
     lev, mult = batch_leverage(batch)
     lines.insert(1, f"槓桿 {lev} 無額外保證金，強平粗估＝開單價 x {mult}（開單後以 App 為準）")
+    # 2026-12-04：Cow 不知道馬丁開關（不讀部位），文字一律寫成「若還開著」；
+    # 已平倉時 BTC 留在現貨，防守階梯改「從現貨撥」，等批次用掉那筆才拿掉該階。
     if remaining == 2:
-        lines.append("馬丁：本批＝剩 2 批，兩台馬丁全平（SOP 步驟 3 最晚點，不論盈虧）")
+        lines.append("馬丁（若還開著）：本批＝剩 2 批，兩台馬丁全平（SOP 步驟 3 最晚點，不論盈虧）")
     elif remaining > 2:
-        lines.append("馬丁：現貨不夠開滿這批 -> 先平馬1 補缺口（SOP 步驟 3）；夠就可再延後")
+        lines.append("馬丁（若還開著）：現貨不夠開滿這批 -> 先平馬1 補缺口（SOP 步驟 3）；夠就可再延後")
     else:
-        lines.append("馬丁：照 SOP 步驟 3 應已在剩 2 批時全平；還沒平就現在全平")
+        lines.append("馬丁（若還開著）：照 SOP 步驟 3 應已在剩 2 批時全平；還沒平就現在全平")
     lines += [
-        "  平了 -> BTC 併入剩餘 B，並把 Cow 防守階梯的該馬丁那一階拿掉、更新 secret、跑指紋驗證（SOP 步驟 6）",
+        "  馬丁平倉的 BTC 併入剩餘 B；這批用到那筆 BTC 時，把 Cow 防守階梯對應那一階拿掉、"
+        "更新 secret、跑指紋驗證（SOP 步驟 6）",
         "開單後：讀 App 實際強平價；比現行防守那台更高 -> 改 LIQ_BASE 與階梯",
     ]
     return lines
