@@ -25,6 +25,7 @@ if _COW not in sys.path:
     sys.path.insert(0, _COW)
 # core.risk 只依賴 math，無重依賴 → 獨立於下方 try/except 之外，極簡模式（_COW_OK=False）仍可用
 from core.risk import atr_risk_rows as _atr_risk_rows
+from core import leverage_pattern as _lev   # 槓桿結構顯示（純函式、不計分）
 
 _COW_OK = False
 try:
@@ -176,6 +177,47 @@ class BitcoinMonitor:
         except Exception as e:
             print(f"OI 分位統計失敗：{e}")
         return stats
+
+    def get_leverage_structure(self):
+        """
+        槓桿結構顯示用（不計分，見 core/leverage_pattern.py 檔頭）：
+          - openInterestHist 5m×289 → OI 24h 變化（幣計＋USD 計並列）、近 4h 變化（幣計）
+          - takerlongshortRatio 5m×48 → 近 4h 主動買/賣比（量加總後相除，不平均比值）
+          - klines 5m×49 → 近 4h 價格變化
+        回傳 {oi24_coin, oi24_usd, oi4h_coin, price4h, taker4h}；失敗的項為 None。
+        """
+        n4 = _lev.WINDOW_H * 12          # 5 分鐘一筆
+        out = {"oi24_coin": None, "oi24_usd": None, "oi4h_coin": None, "price4h": None, "taker4h": None}
+        s = self._session()
+        try:
+            h = s.get(f"{self.fdata_url}/openInterestHist",
+                      params={"symbol": self.symbol, "period": "5m", "limit": 289}, timeout=10).json()
+            coin = [float(d["sumOpenInterest"]) for d in h]
+            usd = [float(d["sumOpenInterestValue"]) for d in h]
+            if len(coin) >= 289:
+                out["oi24_coin"] = _lev.pct_change(coin[0], coin[-1])
+                out["oi24_usd"] = _lev.pct_change(usd[0], usd[-1])
+            if len(coin) > n4:
+                out["oi4h_coin"] = _lev.pct_change(coin[-1 - n4], coin[-1])
+        except Exception as e:
+            print(f"OI 24h 統計失敗：{e}")
+        try:
+            t = s.get(f"{self.fdata_url}/takerlongshortRatio",
+                      params={"symbol": self.symbol, "period": "5m", "limit": n4}, timeout=10).json()
+            buy = sum(float(d["buyVol"]) for d in t)
+            sell = sum(float(d["sellVol"]) for d in t)
+            if len(t) >= n4 and sell > 0:
+                out["taker4h"] = buy / sell
+        except Exception as e:
+            print(f"主動買賣比擷取失敗：{e}")
+        try:
+            kl = s.get(f"{self.fapi_url}/klines",
+                       params={"symbol": self.symbol, "interval": "5m", "limit": n4 + 1}, timeout=10).json()
+            if len(kl) > n4:
+                out["price4h"] = _lev.pct_change(float(kl[0][4]), float(kl[-1][4]))
+        except Exception as e:
+            print(f"4h 價格變化擷取失敗：{e}")
+        return out
 
     def get_fng(self):
         """恐懼貪婪指數（alternative.me，免費無 key，日更）。回傳 0-100 或 None。"""
@@ -443,7 +485,7 @@ class BitcoinMonitor:
             return ["", f"  哨兵總覽取得失敗：{e}"]
 
     # ── 畫面 ────────────────────────────────────────────────────────────────────
-    def render(self, md, funding, oi_stats, top, low, trend=None, mom=None):
+    def render(self, md, funding, oi_stats, top, low, trend=None, mom=None, lev=None):
         os.system("cls" if os.name == "nt" else "clear")
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         nxt = (datetime.datetime.now() + datetime.timedelta(seconds=60)).strftime("%H:%M:%S")
@@ -493,7 +535,13 @@ class BitcoinMonitor:
         quote.append(f"  總持倉量       {md['total_oi']:>12,.0f} {self.oi_unit} （U {md['u_oi']:,.0f} + 幣本位 {md['coin_oi_btc']:,.0f}）")
         oi_line = "✕ 擷取失敗" if ch is None else f"{ch:+.2f}% (1h滾動)"
         pct_line = "" if pct is None else f"  |  近30日分位 {pct:.0f}%"
-        quote.append(f"  OI 變化       {oi_line}{pct_line}")
+        # W1：OI 24h 兩種單位並列（價格大跌時美元口徑會吃掉新開部位，2026-12-03 幣 +14.7%／USD +2.0%）
+        lev = lev or {}
+        oi24 = _lev.oi_24h_text(lev.get("oi24_coin"), lev.get("oi24_usd"))
+        oi24_line = "" if oi24 is None else f"  |  {oi24}"
+        quote.append(f"  OI 變化       {oi_line}{pct_line}{oi24_line}")
+        # W2：價格×OI×主動方型態（描述性、未回測、不計分）
+        quote.append(_lev.pattern_row(lev.get("price4h"), lev.get("oi4h_coin"), lev.get("taker4h")))
         quote.append(f"  資金費率      {fr_txt}   {ann_txt}")
         # C：短線動能（補趨勢中長期軸缺的「這週」尺度，與順勢軸正交）
         if mom:
@@ -600,6 +648,7 @@ class BitcoinMonitor:
                 continue
             funding = self.get_funding_rate()
             oi_stats = self.get_oi_stats()
+            lev = self.get_leverage_structure()
 
             top = low = trend = mom = None
             if _COW_OK:
@@ -634,7 +683,7 @@ class BitcoinMonitor:
                         rsi_pct_enabled=self.is_btc)
                     trend = compute_trend_score(row, df)
                     mom = _short_momentum(df)
-                self.render(md, funding, oi_stats, top, low, trend, mom)
+                self.render(md, funding, oi_stats, top, low, trend, mom, lev=lev)
             else:
                 self.render_simple(md, funding, oi_stats)
 
