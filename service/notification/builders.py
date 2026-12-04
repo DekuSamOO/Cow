@@ -1019,7 +1019,7 @@ def build_defense_flex(price, now_str=None, fuse_line=None):
                      "color": _DEFENSE_RED if "亮：" in fuse_line else "#555555", "margin": "md"})
     body += [
         {"type": "separator", "margin": "md"},
-        {"type": "text", "text": "📋 防守階梯（依序累加，強平為注資後估算）", "weight": "bold",
+        {"type": "text", "text": "📋 防守階梯（強平＝只做該階、被補那台注資後的估算）", "weight": "bold",
          "size": "sm", "color": "#2C3E50", "margin": "md", "wrap": True},
     ]
     for i, (trig, action, add_btc, liq_after, note) in enumerate(DEFENSE_LADDER, 1):

@@ -71,6 +71,10 @@ DEFENSE_DECISION_CARD: tuple = (
 LIQ_BASE: float = 99_999.0
 POSITION_USD: float = 10_000.0
 
+# 階梯中補的不是 LIQ_BASE 那台的階（可選；只給 tests 驗算用，不進 secret／指紋）。
+# {階序(1-based): (該台強平基準, 該台部位美元)}；空 dict＝每階都補 LIQ_BASE 那台。範例假數字。
+LADDER_TARGET_BASE: dict = {}
+
 # D3 網格緩衝哨兵（可選；None／刪除本段＝無活躍 D3 網格，哨兵略過）。範例假數字。
 D3_GRID_LIQ_PRICE: float = 99_999.0
 

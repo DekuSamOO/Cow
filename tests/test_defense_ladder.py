@@ -26,10 +26,18 @@ try:
 except ImportError:
     _LIQ_BASE = _POSITION_USD = None
     _HAS_PRIVATE = False
+try:
+    from config_private import LADDER_TARGET_BASE as _TARGET_BASE
+except ImportError:
+    _TARGET_BASE = {}
 
 
 def test_ladder_liq_prices_match_formula():
     """逐階重算強平價，與表值誤差須 < 0.5%（表值來自 vault，捨入差可容忍）。
+
+    2026-12-04 語義改版：liq_after＝「只做這一階、被補那台注資後的強平價」，不再逐階累加
+    （使用者預定計畫的兩階補的是不同台網格，累加到同一台沒有意義）。
+    被補的不是 LIQ_BASE 那台時，由 config_private.LADDER_TARGET_BASE 給該台的強平基準與部位美元。
 
     三種狀態分開處理（2026-08-24 修：舊版把後兩者混為一談，
     訊息寫「config_private.py 缺失」但其實檔案在，只是無部位）：
@@ -50,12 +58,12 @@ def test_ladder_liq_prices_match_formula():
             f'無槓桿部位（LIQ_BASE=None）時階梯的 liq_after 必須全為 0.0，'
             f'但第 {[i for i, _ in bad]} 階仍有非 0 值——設定正在描述不存在的部位')
         return
-    inv_liq = 1.0 / _LIQ_BASE
     for i, (trig, action, add_btc, liq_after, note) in enumerate(DEFENSE_LADDER, 1):
-        inv_liq += add_btc / _POSITION_USD
-        computed = 1.0 / inv_liq
+        base_liq, pos_usd = _TARGET_BASE.get(i, (_LIQ_BASE, _POSITION_USD))
+        computed = 1.0 / (1.0 / base_liq + add_btc / pos_usd)
         err = abs(computed - liq_after) / liq_after
-        assert err < 0.005, (
+        # 2026-12-04 容忍度 0.5% → 0.05%：表值本是同式四捨五入；0.5% 抓不到「多算一格」(0.28%) 這類錯
+        assert err < 0.0005, (
             f'第{i}階強平價不自洽：表值 {liq_after:,.0f} vs 公式 {computed:,.0f}（誤差 {err:.2%}）')
 
 
@@ -96,12 +104,18 @@ def test_liq_base_below_ladder_and_alert():
 
 
 def test_ladder_monotonic():
+    """觸發價遞減、每階強平 < 觸發價；注資必須讓被補那台的強平下降。
+
+    2026-12-04：liq_after 改為各階分開算（可能是不同台），「強平價須遞減」已無意義而拿掉，
+    改驗每階 liq_after < 被補那台的基準強平（finance-calc-reviewer 建議）。
+    """
     trigs = [s[0] for s in DEFENSE_LADDER]
-    liqs  = [s[3] for s in DEFENSE_LADDER]
     assert trigs == sorted(trigs, reverse=True), '觸發價須嚴格遞減'
-    assert liqs == sorted(liqs, reverse=True), '強平價須嚴格遞減'
-    for trig, _, _, liq, _ in DEFENSE_LADDER:
-        assert liq < trig, '每階強平價須低於其觸發價'
+    for i, (trig, _, _, liq, _) in enumerate(DEFENSE_LADDER, 1):
+        assert liq < trig, f'第{i}階強平價須低於其觸發價'
+        if _LIQ_BASE is not None:
+            base_liq = _TARGET_BASE.get(i, (_LIQ_BASE, _POSITION_USD))[0]
+            assert liq < base_liq, f'第{i}階注資後強平須低於被補那台現在的強平'
 
 
 def test_message_contains_all_stages_and_conditions():
