@@ -187,14 +187,15 @@ class BitcoinMonitor:
         回傳 {oi24_coin, oi24_usd, oi4h_coin, price4h, taker4h}；失敗的項為 None。
         """
         n4 = _lev.WINDOW_H * 12          # 5 分鐘一筆
+        n24 = 24 * 12 + 1                # 24h 頭尾兩點
         out = {"oi24_coin": None, "oi24_usd": None, "oi4h_coin": None, "price4h": None, "taker4h": None}
         s = self._session()
         try:
             h = s.get(f"{self.fdata_url}/openInterestHist",
-                      params={"symbol": self.symbol, "period": "5m", "limit": 289}, timeout=10).json()
+                      params={"symbol": self.symbol, "period": "5m", "limit": n24}, timeout=10).json()
             coin = [float(d["sumOpenInterest"]) for d in h]
             usd = [float(d["sumOpenInterestValue"]) for d in h]
-            if len(coin) >= 289:
+            if len(coin) >= n24:
                 out["oi24_coin"] = _lev.pct_change(coin[0], coin[-1])
                 out["oi24_usd"] = _lev.pct_change(usd[0], usd[-1])
             if len(coin) > n4:
@@ -648,7 +649,6 @@ class BitcoinMonitor:
                 continue
             funding = self.get_funding_rate()
             oi_stats = self.get_oi_stats()
-            lev = self.get_leverage_structure()
 
             top = low = trend = mom = None
             if _COW_OK:
@@ -683,6 +683,7 @@ class BitcoinMonitor:
                         rsi_pct_enabled=self.is_btc)
                     trend = compute_trend_score(row, df)
                     mom = _short_momentum(df)
+                lev = self.get_leverage_structure()   # 只有完整模式顯示；極簡模式不打這 3 支 API
                 self.render(md, funding, oi_stats, top, low, trend, mom, lev=lev)
             else:
                 self.render_simple(md, funding, oi_stats)
