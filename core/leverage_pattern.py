@@ -54,6 +54,11 @@ def classify(price_chg, oi_chg, taker_ratio):
         return ("漲中堆積", "漲中新開部位、買賣相當")
     if up and oi_down:
         return ("空單回補", "漲中部位減少（回補／軋空）")
+    # 價格有動、OI 持平：2026-12-04 前會掉到「平靜」，畫面出現「平靜｜價 -2.4%」自相矛盾（closer 驗收抓到）
+    if down:
+        return ("價跌、槓桿持平", "價格下跌、OI 變化在門檻內")
+    if up:
+        return ("價漲、槓桿持平", "價格上漲、OI 變化在門檻內")
     if oi_up:
         return ("盤整堆積", "價格持平、槓桿增加")
     if oi_down:

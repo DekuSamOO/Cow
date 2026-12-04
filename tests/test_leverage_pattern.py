@@ -47,7 +47,20 @@ def test_classify_threshold_boundaries():
     # 門檻本身算「有動」（>=），門檻內算持平
     assert lev.classify(-1.0, 1.0, 0.9)[0] == "追空堆積"
     assert lev.classify(-0.99, 1.0, 0.9)[0] == "盤整堆積"
-    assert lev.classify(-1.0, 0.99, 0.9)[0] == "平靜"
+    assert lev.classify(-1.0, 0.99, 0.9)[0] == "價跌、槓桿持平"
+
+
+def test_classify_all_nine_price_oi_cells_covered():
+    # 價格×OI 各三態＝9 格，每格都要有自己的標籤；「平靜」只能出現在兩者都持平那一格
+    # （2026-12-04 前「價格有動、OI 持平」兩格掉到「平靜」，畫面出現「平靜｜價 -2.4%」）
+    cells = {}
+    for p in (-3, 0.2, 3):
+        for o in (-3, 0.2, 3):
+            cells[(p, o)] = lev.classify(p, o, 0.9)[0]
+    assert cells[(-3, 0.2)] == "價跌、槓桿持平"
+    assert cells[(3, 0.2)] == "價漲、槓桿持平"
+    assert [k for k, v in cells.items() if v == "平靜"] == [(0.2, 0.2)]
+    assert len(set(cells.values())) == 9
 
 
 def test_classify_missing_input():
