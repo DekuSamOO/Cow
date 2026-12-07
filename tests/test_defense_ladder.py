@@ -142,9 +142,11 @@ def test_message_stage_marks_follow_price():
         return [next(l for l in msg.splitlines() if f'第{i}階' in l)[0] for i in range(1, n + 1)]
 
     assert _marks(trigs[0] + 1) == ['⚪'] * n                     # 高於全部：都未觸發
-    if n >= 2:
-        mid_price = (trigs[0] + trigs[1]) / 2   # 介於第 1、2 階之間：僅第 1 階已觸發
-        assert _marks(mid_price) == ['🔴'] + ['⚪'] * (n - 1)
+    # 2026-12-07：允許「同觸發價多階」（同一筆台股錢分補兩台）——同價的前 k 階一起觸發
+    k = sum(1 for t in trigs if t == trigs[0])
+    if k < n:
+        mid_price = (trigs[0] + trigs[k]) / 2   # 介於第 1 價位與下一個較低價位之間
+        assert _marks(mid_price) == ['🔴'] * k + ['⚪'] * (n - k)
     assert _marks(trigs[-1] - 1) == ['🔴'] * n                    # 低於全部：都已觸發
 
 

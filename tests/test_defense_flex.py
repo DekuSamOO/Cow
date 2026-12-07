@@ -50,13 +50,15 @@ def test_flex_contains_every_stage_trigger_and_liq():
 
 
 def test_flex_stage_marks_follow_price():
-    # 2026-12-07：No.7 強平後階梯只剩 1 階（台股階），第 2 階不存在時以 0 代入
-    trig1 = DEFENSE_LADDER[0][0]
-    trig2 = DEFENSE_LADDER[1][0] if len(DEFENSE_LADDER) > 1 else 0.0
-    mid = (trig1 + trig2) / 2          # 只有第 1 階已觸發
+    # 2026-12-07：No.7 強平後階梯只剩 1 階（台股階），第 2 階不存在時以 0 代入；
+    #   同日下午起允許「同觸發價多階」（台股錢分補兩台）——同價的前 k 階一起觸發
+    trigs = [r[0] for r in DEFENSE_LADDER]
+    k = sum(1 for t in trigs if t == trigs[0])
+    nxt = trigs[k] if k < len(trigs) else 0.0
+    mid = (trigs[0] + nxt) / 2         # 只有第 1 價位（前 k 階）已觸發
     flex = build_defense_flex(mid, now_str="TEST")
-    assert _stage_header(flex, 1).startswith("🔴")
-    assert all(_stage_header(flex, i).startswith("⚪") for i in range(2, len(DEFENSE_LADDER) + 1))
+    assert all(_stage_header(flex, i).startswith("🔴") for i in range(1, k + 1))
+    assert all(_stage_header(flex, i).startswith("⚪") for i in range(k + 1, len(DEFENSE_LADDER) + 1))
     below_all = DEFENSE_LADDER[-1][0] - 1
     flex2 = build_defense_flex(below_all, now_str="TEST")
     assert all(_stage_header(flex2, i).startswith("🔴") for i in range(1, len(DEFENSE_LADDER) + 1))
