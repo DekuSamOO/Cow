@@ -504,15 +504,16 @@ def test_d3_flag_stale_new_cycle():
 
 
 def test_batch_plan_lines_leverage_and_martin_deadline():
-    """2026-12-01 拍板：第 4 批起 2.5X（PREREG-H4）；剩 2 批時兩台馬丁全平（SOP 步驟 3）。"""
+    """2026-12-01 拍板第 4 批起 2.5X（PREREG-H4）；2026-12-07 No.7 強平後改回六批全 2X；
+    剩 2 批時兩台馬丁全平（SOP 步驟 3）。"""
     from core.leverage_window import batch_plan_lines, batch_leverage
     def t(b):
         return "\n".join(batch_plan_lines(87_654.32, b, 6, 5_000.0, 1.0074, 100))
-    assert batch_leverage(3) == ("2X", 0.667) and batch_leverage(4) == ("2.5X", 0.714)
+    for b in range(1, 7):
+        assert batch_leverage(b) == ("2X", 0.667), b
+        assert "槓桿 2X" in t(b) and "2.5X" not in t(b) and "x 0.667" in t(b), b
     # 逆合約做多、無額外保證金：強平/開單價＝L/(L+1)，常數要跟式子對得上
     assert round(2 / 3, 3) == 0.667 and round(2.5 / 3.5, 3) == 0.714
-    assert "槓桿 2X" in t(3) and "2.5X" not in t(3)
-    assert "槓桿 2.5X" in t(4) and "x 0.714" in t(4)
     assert "先平馬1" in t(4) and "兩台馬丁全平" not in t(4)
     assert "兩台馬丁全平" in t(5) and "先平馬1" not in t(5)
     assert "兩台馬丁全平" not in t(6) and "先平馬1" not in t(6) and "應已在剩 2 批時全平" in t(6)

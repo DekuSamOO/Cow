@@ -50,7 +50,9 @@ def test_flex_contains_every_stage_trigger_and_liq():
 
 
 def test_flex_stage_marks_follow_price():
-    trig1, trig2 = DEFENSE_LADDER[0][0], DEFENSE_LADDER[1][0]
+    # 2026-12-07：No.7 強平後階梯只剩 1 階（台股階），第 2 階不存在時以 0 代入
+    trig1 = DEFENSE_LADDER[0][0]
+    trig2 = DEFENSE_LADDER[1][0] if len(DEFENSE_LADDER) > 1 else 0.0
     mid = (trig1 + trig2) / 2          # 只有第 1 階已觸發
     flex = build_defense_flex(mid, now_str="TEST")
     assert _stage_header(flex, 1).startswith("🔴")

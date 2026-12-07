@@ -95,6 +95,8 @@ def patched(pa, tmp_path, monkeypatch):
                         lambda p, **kw: sent["full"].append(p) or {"line": True})
     # 保險絲②當場取數會連網：測試一律替身（2026-12-01）
     monkeypatch.setattr(pa, "_fuse2_line_live", lambda: "PREREG 保險絲②：測試替身")
+    # 取樣區間最低價會連網：預設替身回 None（＝只用現價，舊行為）；個別測試再覆蓋（2026-12-07）
+    monkeypatch.setattr(pa, "fetch_window_low", lambda start, end: None)
     monkeypatch.setattr(pa, "notify_defense_reminder",
                         lambda p, h, n: sent["reminder"].append((p, round(h, 1), n)) or True)
     monkeypatch.setattr(pa, "notify_defense_window_close", lambda p: sent["close"].append(p) or True)
@@ -301,3 +303,67 @@ def test_no_marker_when_all_sent(patched, monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     _run_at(pa, monkeypatch, pa.ALERT_PRICE_LOW - 100, clock, t0)
     assert not (tmp_path / "line_send_failures.txt").exists()
+
+# ── 取樣區間最低價（2026-12-07：12-05 No.7 在兩次整點取樣之間被插針強平）──
+
+def test_window_start_uses_last_check_and_caps(pa):
+    end = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
+    assert pa._window_start({}, end) == end - timedelta(minutes=pa.WINDOW_FALLBACK_MIN)
+    last = end - timedelta(minutes=61)
+    assert pa._window_start({"last_check_at": last.isoformat()}, end) == last
+    old = end - timedelta(hours=10)                     # 停擺很久：只往回 300 分鐘
+    assert pa._window_start({"last_check_at": old.isoformat()}, end) == end - timedelta(minutes=pa.WINDOW_MAX_MIN)
+    assert pa._window_start({"last_check_at": "壞值"}, end) == end - timedelta(minutes=pa.WINDOW_FALLBACK_MIN)
+
+
+def test_wick_between_samples_triggers_tier(tiered, monkeypatch):
+    """現價已反彈回第 1 階之上，但區間內插針到第 1 階之下 → 仍要推第 1 階。"""
+    pa, state_file, sent, clock, t0 = tiered
+    _run_at(pa, monkeypatch, 95_000.0, clock, t0)                       # 首響
+    monkeypatch.setattr(pa, "fetch_window_low", lambda s, e: 87_500.0)  # 插針
+    _run_at(pa, monkeypatch, 92_000.0, clock, t0 + timedelta(hours=1))
+    assert sent["tier"] == [(87_500.0, [1])]
+
+
+def test_wick_alone_triggers_first_alert(patched, monkeypatch):
+    pa, state_file, sent, clock, t0 = patched
+    low = pa.ALERT_PRICE_LOW
+    monkeypatch.setattr(pa, "fetch_window_low", lambda s, e: low - 500)
+    _run_at(pa, monkeypatch, low + 2_000, clock, t0)
+    assert sent["full"] == [low - 500]
+    assert json.loads(state_file.read_text())["last_check_at"] == t0.isoformat(timespec="seconds")
+
+
+def test_window_low_failure_returns_none(monkeypatch):
+    """取不到區間最低價 → 回 None（main 退回只用現價），不拋例外。"""
+    fresh = _load_price_alert()
+
+    def boom(*a, **k):
+        raise RuntimeError("網路斷")
+    monkeypatch.setattr(fresh, "safe_get", boom)
+    t = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    assert fresh.fetch_window_low(t - timedelta(hours=1), t) is None
+
+
+def test_window_low_parses_candles(monkeypatch):
+    fresh = _load_price_alert()
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):   # Coinbase：[time, low, high, open, close, volume]
+            return [[1, 45_100.0, 45_600.0, 45_500, 45_550, 1], [2, 41_815.5, 45_000.0, 44_900, 44_000, 9]]
+    monkeypatch.setattr(fresh, "safe_get", lambda *a, **k: R())
+    t = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    assert fresh.fetch_window_low(t - timedelta(hours=1), t) == 41_815.5
+
+
+def test_send_failure_keeps_window_start(patched, monkeypatch):
+    """推播失敗不前進 last_check_at，下一場才看得到同一根插針。"""
+    pa, state_file, sent, clock, t0 = patched
+    low = pa.ALERT_PRICE_LOW
+    monkeypatch.setattr(pa, "fetch_window_low", lambda s, e: low - 500)
+    monkeypatch.setattr(pa, "notify_defense_line", lambda p, **kw: {"line": False})
+    _run_at(pa, monkeypatch, low + 2_000, clock, t0)
+    assert "last_check_at" not in json.loads(state_file.read_text())

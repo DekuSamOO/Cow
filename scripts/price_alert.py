@@ -145,6 +145,44 @@ def fetch_btc_price() -> float | None:
         return None
 
 
+WINDOW_FALLBACK_MIN = 90    # 沒有上次取樣時間時往回看幾分鐘（排程每小時一次、實際常延遲半小時）
+WINDOW_MAX_MIN = 300        # Coinbase candles 單次上限 300 根 1 分 K
+
+
+def _window_start(state: dict, end: datetime) -> datetime:
+    """取樣區間起點：上次取樣時間（上限往回 300 分鐘）；沒有紀錄就往回 90 分鐘（純函數供測試）。"""
+    from datetime import timedelta
+    floor = end - timedelta(minutes=WINDOW_MAX_MIN)
+    last = state.get("last_check_at")
+    if last:
+        try:
+            return max(datetime.fromisoformat(last), floor)
+        except ValueError:
+            pass
+    return end - timedelta(minutes=WINDOW_FALLBACK_MIN)
+
+
+def fetch_window_low(start: datetime, end: datetime) -> float | None:
+    """取樣區間內 Coinbase BTC-USD 1 分 K 的最低價（2026-12-07 立）。
+
+    12-05 No.7 在兩次整點取樣之間被插針強平（06:47 取 45,564、07:48 取 45,552，07:05 插到約 42K），
+    只看當下現價會整段漏掉。任何失敗回 None → 呼叫端退回只用現價，絕不擋警報。"""
+    try:
+        resp = safe_get(
+            "https://api.exchange.coinbase.com/products/BTC-USD/candles",
+            params={"granularity": 60, "start": start.isoformat(timespec="seconds"),
+                    "end": end.isoformat(timespec="seconds")},
+            timeout=10,
+            verify=SSL_VERIFY,
+        )
+        resp.raise_for_status()
+        lows = [float(c[1]) for c in resp.json() if isinstance(c, list) and len(c) >= 2]
+        return min(lows) if lows else None
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 取樣區間最低價取得失敗（改只用現價）: {e}")
+        return None
+
+
 def _fuse2_line_live() -> str:
     """防守事件當下算一次 PREREG 保險絲②（2026-12-01 使用者拍板 3A）。
 
@@ -166,6 +204,16 @@ def main() -> None:
         sys.exit(0)
 
     state = _load_state()
+    # 2026-12-07 使用者拍板：門檻判定改用「上次取樣以來的最低價」與現價取低者（抓兩次取樣之間的插針）。
+    #   下方所有判定與推播都用這個價；回升重新武裝也跟著要求區間最低價站回門檻之上（較保守）。
+    check_end = _now()
+    window_start = _window_start(state, check_end)
+    window_low = fetch_window_low(window_start, check_end)
+    if window_low is not None:   # 每場都印，Actions log 才看得出區間最低價有沒有真的抓到
+        print(f"取樣區間 {window_start:%m-%d %H:%M}～{check_end:%H:%M} UTC 最低 ${window_low:,.0f}")
+    if window_low is not None and window_low < price:
+        print(f"📉 取樣區間最低 ${window_low:,.0f}（現價 ${price:,.0f}），判定改用區間最低")
+        price = window_low
     today = _now().date().isoformat()
     armed = state.get("armed_defense", True)  # 舊 state 檔無此鍵 → 視為已武裝
 
@@ -234,6 +282,9 @@ def main() -> None:
         else:
             print(f"✓ BTC ${price:,.0f} > ${ALERT_PRICE_LOW:,.0f}，未觸及防守門檻。")
 
+    # 本場有推播失敗就不前進取樣起點：下一場重看同一段區間最低價，失敗的推播才重送得出來
+    if not _SEND_FAILURES:
+        state["last_check_at"] = check_end.isoformat(timespec="seconds")
     _save_state(state)
     _write_send_failure_marker()
 

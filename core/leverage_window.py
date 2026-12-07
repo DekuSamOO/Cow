@@ -425,7 +425,10 @@ def batch_plan_lines(low, batch, n, round_usd, grid_step, grid_count):
 
 # 2026-12-01 使用者拍板（Cow PREREG-H4、LEDGER-hypothesis H-4）：情境一第 4 批起改 2.5X。
 # 強平粗估沿用 2X 的名義式 L/(L+1)（2X＝0.667）→ 2.5X＝0.714；只是數量級，開單後以 App 為準。
-LATE_BATCH_FROM = 4
+# 2026-12-07 使用者拍板：No.7 於 12-05 插針強平後，第 4 批先改回 2X（「禮拜六突然插針嚇到我了」）；
+#   同日再拍板「5、6批都用2X」→ 六批全 2X。起點設 7（＝超出 6 批）讓 2.5X 分支不再觸發，
+#   機制保留以便日後重新登記假說時沿用，不刪常數。
+LATE_BATCH_FROM = 7
 LATE_BATCH_LEVERAGE = ("2.5X", 0.714)
 EARLY_BATCH_LEVERAGE = ("2X", 0.667)
 
