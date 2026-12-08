@@ -155,5 +155,5 @@ def test_compact_view_label_column_is_aligned():
 def test_compact_view_labels_match_dashboard_convention():
     """與 BTC_WATCH 即時行情區的既有標籤同寬——這是「對齊」的真正定義來源。"""
     from core.term_ui import _dw
-    for lab in ("  現價          ", "  資金費率      ", "  低檔加碼哨兵  ", "  熊市結束      "):
+    for lab in ("  現價          ", "  資金費率      ", "  低檔加碼      ", "  熊市結束      "):
         assert _dw(lab) == 16, f"基準標籤 {lab!r} 寬 {_dw(lab)}，慣例已變請同步更新測試"

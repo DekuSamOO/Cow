@@ -455,36 +455,6 @@ class BitcoinMonitor:
         return compact_rows(gate, d3, price,
                             LEVERAGE_AHR999_MAX, LEVERAGE_MIN_DAYS_FROM_ATH)
 
-    def _sentinel_board_rows(self, top_score=None):
-        """
-        七個 LINE 哨兵的總覽（2026-08-25 新增）。
-
-        為什麼要有：哨兵的狀態原本只存在「推播那一刻」，畫面上看不到哪些已響過、
-        哪些還在待命、離觸發多遠 —— 而本輪稽核發現逃頂警報的三級門檻（85/75/60）
-        全部在實測上限 55 之上、**從來沒響過也不可能響**，這種事只有攤在畫面上才會被發現。
-        純顯示：只讀 escape_alert_state.json，不寫、不推播。
-        """
-        if not _COW_OK or not self.is_btc:
-            return []
-        try:
-            from core.sentinel_board import sentinel_compact
-            gate = d3 = None
-            if self._sentinel_cache:
-                gate, d3 = self._sentinel_cache
-            # 2026-09-21：原本這裡還會算 closed_daily_rsi 餵「套保」欄，該欄已移除
-            # （理由見 core/sentinel_board.sentinel_compact 的 docstring），故一併拿掉。
-            # 面板其他 RSI 讀值（逃頂/抄底計分）維持即時值 —— 用途不同，不要一起改。
-            # allow_remote=True：推播狀態只存在於 GH Actions artifact，本機沒有這個檔。
-            # ⚠️ 本方法是在 render() 裡被呼叫的，也就是**每 60 秒一次**；不會變成每分鐘一發
-            # gh 請求的原因在 load_state 內的 TTL 閘門（快取未逾 6 小時就只讀檔、不開子行程）。
-            # **壓縮成兩行**：儀表板改動前就已 51 列、超過一般終端機高度，
-            # 完整版 10 列會把表頭與即時行情推出畫面（實測 51→61 列）。
-            # 完整 7 列版留在 watcher 進場畫面（那頁沒有東西跟它搶垂直空間）。
-            return sentinel_compact(top_score=top_score, gate=gate, d3=d3,
-                                    allow_remote=True)
-        except Exception as e:
-            return ["", f"  哨兵總覽取得失敗：{e}"]
-
     # ── 畫面 ────────────────────────────────────────────────────────────────────
     def render(self, md, funding, oi_stats, top, low, trend=None, mom=None, lev=None):
         os.system("cls" if os.name == "nt" else "clear")
@@ -557,7 +527,8 @@ class BitcoinMonitor:
         # 不另開面板：兩欄面板已把 W 撐到 >=102，而本區各行僅約 50-58 寬，
         # 右側有約 44 字元的閒置橫向空間，放這裡不會撐寬版面、不增加垂直高度。
         quote += self._sentinel_rows(md["close"])
-        quote += self._sentinel_board_rows(top[0] if top else None)
+        # 2026-12-08 使用者要求：移除「LINE 哨兵」「哨兵狀態」兩列（純顯示；
+        # LINE 哨兵本體與 core/sentinel_board 不動）。
 
         _, top_rows = _panel(top, escape_top_meta, self.TOP_CAP, "逃頂訊號（出貨）",
                              ("derivatives", "technical", "onchain", "sentiment", "macro"))

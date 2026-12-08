@@ -41,8 +41,9 @@ def compute_atr_risk(df, price, support=None, lookback=60, k=2.0):
     }
 
 
-# 單筆打到停損出場時，虧損占「該標的可投入資金」的上限 %（2026-12-08 使用者委託研究拍定）。
-# 依據：Elder 2% rule（原版分母是整個帳戶，這裡用該標的資金 → 實際對總資產更保守）。
+# 單筆打到停損出場時，虧損占「操作資金」的上限 %（2026-12-08 使用者委託研究拍定）。
+# 操作資金＝拿來做股票波段的那筆資金池（2026-12-08 使用者拍板 B），不是全部資產（含美股／黃金／BTC／房產）。
+# 依據：Elder 2% rule（原版分母是整個帳戶，這裡用操作資金 → 換算到總資產更保守）。
 # 與 tw_stock_climber target_price.calculate_position_size_by_volatility 口徑不同：
 # 那邊以 1×ATR 計風險（同條件部位是這裡的 2 倍），這裡以畫面顯示的 k×ATR 停損計。
 RISK_BUDGET_PCT = 2.0
@@ -68,7 +69,7 @@ def position_cap_row(r, pos_low=None, pos_high=None, risk_budget_pct=RISK_BUDGET
     """watcher 終端顯示「部位上限」一列。r＝compute_atr_risk 回傳；無效回 []。
 
     pos_low/pos_high＝操作面板建議倉位 %（compute_composite_action；美股 stance 無 → None）。
-    兩者與部位上限同一分母（該標的可投入資金＝100%），故可直接取 min。"""
+    兩者與部位上限同一分母（操作資金＝100%，見 RISK_BUDGET_PCT 註解），故可直接取 min。"""
     if not r:
         return []
     cap = position_cap_pct(r.get("atr_pct"), k=r.get("k", 2.0), risk_budget_pct=risk_budget_pct)
@@ -79,7 +80,7 @@ def position_cap_row(r, pos_low=None, pos_high=None, risk_budget_pct=RISK_BUDGET
     cap1 = round(cap, 1)
     cap_txt = f"100%（算出 {cap:.1f}%，不加槓桿）" if cap1 > 100 else f"{cap1:.1f}%"
     row = (f"  部位上限      停損虧損上限 {risk_budget_pct:g}% ÷ 停損距離 {dist:.1f}%"
-           f" → ≤ {cap_txt}")
+           f" → 占操作資金 ≤ {cap_txt}")
     if pos_high is not None:
         lo = pos_low if pos_low is not None else 0
         if cap1 >= pos_high:

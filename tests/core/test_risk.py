@@ -84,7 +84,7 @@ def test_position_cap_pct_invalid_returns_none(atr_pct):
 
 def test_row_2408_within_band():
     rows = position_cap_row(_r(332.0, 31.0), pos_low=10, pos_high=30)
-    assert rows == ["  部位上限      停損虧損上限 2% ÷ 停損距離 18.7% → ≤ 10.7%"
+    assert rows == ["  部位上限      停損虧損上限 2% ÷ 停損距離 18.7% → 占操作資金 ≤ 10.7%"
                     "｜操作建議 10–30% → 取 10.7%"]
 
 

@@ -320,7 +320,7 @@ def compact_rows(gate, d3, price, ahr_max, min_days, batch_days=None,
 
     rows = []
     if gate.get("ok") is None:
-        rows.append("  低檔加碼哨兵  AHR999/距ATH 缺值，無法判定")
+        rows.append("  低檔加碼      AHR999/距ATH 缺值，無法判定")
     else:
         tp = trigger_price(price, gate["ahr"], ahr_max)
         if gate["ok"]:
@@ -338,7 +338,7 @@ def compact_rows(gate, d3, price, ahr_max, min_days, batch_days=None,
         else:
             tail = "未成立"
         rows.append(
-            "  低檔加碼哨兵  AHR999 {:.3f} [{}]<{:.2f}   距ATH {}天 [{}]>={}   {}".format(
+            "  低檔加碼      AHR999 {:.3f} [{}]<{:.2f}   距ATH {}天 [{}]>={}   {}".format(
                 gate["ahr"], ok(gate["g1"]), ahr_max,
                 gate["dath"], ok(gate["g2"]), min_days, tail))
     if d3.get("ok") is None:
