@@ -41,6 +41,55 @@ def compute_atr_risk(df, price, support=None, lookback=60, k=2.0):
     }
 
 
+# 單筆打到停損出場時，虧損占「該標的可投入資金」的上限 %（2026-12-08 使用者委託研究拍定）。
+# 依據：Elder 2% rule（原版分母是整個帳戶，這裡用該標的資金 → 實際對總資產更保守）。
+# 與 tw_stock_climber target_price.calculate_position_size_by_volatility 口徑不同：
+# 那邊以 1×ATR 計風險（同條件部位是這裡的 2 倍），這裡以畫面顯示的 k×ATR 停損計。
+RISK_BUDGET_PCT = 2.0
+
+
+def position_cap_pct(atr_pct, k=2.0, risk_budget_pct=RISK_BUDGET_PCT):
+    """風險預算反推部位上限 %：risk_budget_pct ÷ (k × atr_pct) × 100。
+
+    兩個輸入都是百分比數字（9.34 代表 9.34%），回傳也是百分比數字。
+    k × atr_pct 恰等於 (price − stop_long) / price × 100（atr_pct 以同一 price 為基準）。
+    無效輸入（None/NaN/≤0）或停損距離 ≥ 100%（停損價 ≤ 0）回 None。
+    cap > 100 保留原值（代表要加槓桿），由顯示端封頂。假設停損能照價成交、不計跳空。"""
+    try:
+        stop_dist = k * float(atr_pct)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(stop_dist) or stop_dist <= 0 or stop_dist >= 100:
+        return None
+    return risk_budget_pct / stop_dist * 100
+
+
+def position_cap_row(r, pos_low=None, pos_high=None, risk_budget_pct=RISK_BUDGET_PCT) -> list:
+    """watcher 終端顯示「部位上限」一列。r＝compute_atr_risk 回傳；無效回 []。
+
+    pos_low/pos_high＝操作面板建議倉位 %（compute_composite_action；美股 stance 無 → None）。
+    兩者與部位上限同一分母（該標的可投入資金＝100%），故可直接取 min。"""
+    if not r:
+        return []
+    cap = position_cap_pct(r.get("atr_pct"), k=r.get("k", 2.0), risk_budget_pct=risk_budget_pct)
+    if cap is None:
+        return []
+    dist = r["k"] * r["atr_pct"]
+    # 比大小用顯示值（0.1 位），避免 9.96 顯示成 10.0 卻又標「低於下限 10」的自相矛盾
+    cap1 = round(cap, 1)
+    cap_txt = f"100%（算出 {cap:.1f}%，不加槓桿）" if cap1 > 100 else f"{cap1:.1f}%"
+    row = (f"  部位上限      停損虧損上限 {risk_budget_pct:g}% ÷ 停損距離 {dist:.1f}%"
+           f" → ≤ {cap_txt}")
+    if pos_high is not None:
+        lo = pos_low if pos_low is not None else 0
+        if cap1 >= pos_high:
+            take = f"{pos_high:g}%"
+        else:
+            take = f"{cap1:.1f}%" + ("（低於建議下限）" if cap1 < lo else "")
+        row += f"｜操作建議 {lo:g}–{pos_high:g}% → 取 {take}"
+    return [row]
+
+
 def atr_risk_rows(df, price, support=None, lookback=60, k=2.0) -> list:
     """watcher 終端顯示用：格式化字串列。回傳 0–2 列；資料不足回 []。"""
     r = compute_atr_risk(df, price, support=support, lookback=lookback, k=k)

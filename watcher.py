@@ -47,6 +47,7 @@ from core.watch_plan import load_plans_cached, plan_panel_rows  # noqa: E402
 from core.watch_alerts import (check_price_events, check_signal_change,   # noqa: E402
                                banner_rows, notify_beep, journal_append, journal_record)
 from core.risk import atr_risk_rows as _atr_risk_rows                    # noqa: E402
+from core.risk import compute_atr_risk as _compute_atr_risk, position_cap_row as _position_cap_row  # noqa: E402
 from core.term_ui import (_title, _row, _edge, _dw, _bar, _bar_signed,   # noqa: E402
                           _panel, _short_momentum, _panel_trend, _panel_stance,
                           interruptible_wait, _pair_lines, _wrap_display,
@@ -518,6 +519,11 @@ class UniversalMonitor:
             else:
                 note = ["  ⚠ 美股/其他標的無籌碼/估值免費源 → 僅通用軸（趨勢方向＋技術＋短線動能）。",
                         "     股票版逃頂/抄底（融資融券/法人/期權IV）列為後續 Phase。"]
+
+        # 部位上限（2026-12-08）：風險預算 ÷ 停損距離反推，與操作面板建議倉位取小。
+        # 要等 act 算完才知道 pos 區間，故不跟上方 _atr_risk_rows 一起放；美股 stance 無 pos → 只顯示上限。
+        quote += _position_cap_row(_compute_atr_risk(df, eff_price), (act or {}).get("pos_low"),
+                                   (act or {}).get("pos_high"))
 
         # ── E2 警戒引擎：本標的觸價/訊號變化＋watch_plan 其餘標的背景觸價（盯一檔不漏他檔）──
         # 兩階段提交（No.7）：新武裝狀態先收進 pending，橫幅／日誌／響鈴都完成後才寫回
