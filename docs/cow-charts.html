@@ -70,6 +70,9 @@
     box-shadow:0 6px 20px rgba(0,0,0,.35);font-variant-numeric:tabular-nums}
   footer{margin-top:16px;font-size:12px;color:var(--dim);line-height:1.8}
   .loading{opacity:.55;pointer-events:none}
+  .seg{display:inline-flex;gap:0;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:2px 0 8px}
+  .seg button{min-height:36px;padding:5px 16px;border:none;border-radius:0;background:var(--chip);font-size:14px}
+  .seg button.on{background:var(--accent);color:#fff}
 </style>
 </head>
 <body>
@@ -86,7 +89,7 @@
   <section class="dims" id="dims"></section>
 
   <main class="grid" id="grid">
-    <section class="card wide" id="c1"><h2><span class="no">1</span>逃頂／抄底分數歷史（近 90 日）</h2><div class="body"></div></section>
+    <section class="card wide" id="c1"><h2><span class="no">1</span>逃頂／抄底分數 × K線（近 90 日，時間軸對齊）</h2><div class="body"></div></section>
     <section class="card wide" id="c2"><h2><span class="no">2</span>量價圖（日 K＋成交量）</h2><div class="body"></div></section>
     <section class="card" id="c3"><h2><span class="no">3</span>週／月位置區間</h2><div class="body"></div></section>
     <section class="card" id="c4"><h2><span class="no">4</span>外資／投信累計買賣超（近 20 日，台股）</h2><div class="body"></div></section>
@@ -112,7 +115,7 @@
 var $ = function(s){ return document.querySelector(s); };
 var QUICK = ["2408","BTCUSDT","ETHUSDT","2330","QQQ"];
 var NAMES = {"2408":"南亞科","2330":"台積電","BTCUSDT":"比特幣","ETHUSDT":"以太幣","QQQ":"Invesco QQQ"};
-var state = { sym:"2408", charts:[], busy:false };
+var state = { sym:"2408", charts:[], busy:false, scoreMode:"both" };
 
 function esc(s){ return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
 function fmtPx(v){ if(v==null||!isFinite(v)) return "—";
@@ -662,6 +665,90 @@ function bindHover(cv,spec){
   cv.addEventListener("touchmove",move,{passive:true});
   cv.addEventListener("touchend",leave);
 }
+
+function drawScoreK(cv,hist,bars,mode,hoverIdx){
+  var H=380,s=setupCanvas(cv,H),ctx=s.ctx;
+  var padL=46,padR=10,padT=16,padB=22,gap=26;
+  var W=s.w-padL-padR,n=hist.labels.length;
+  var priceH=Math.round((H-padT-padB-gap)*0.52),scoreH=H-padT-padB-gap-priceH;
+  var scoreTop=padT+priceH+gap;
+  var hi=Math.max.apply(null,bars.map(function(b){return b.h;}));
+  var lo=Math.min.apply(null,bars.map(function(b){return b.l;}));
+  var sc=niceTicks(lo,hi,3);
+  function X(i){ return padL+(i+0.5)/n*W; }
+  function YP(v){ return padT+(sc.hi-v)/(sc.hi-sc.lo)*priceH; }
+  function YS(v){ return scoreTop+(100-v)/100*scoreH; }
+  ctx.font="11px system-ui,sans-serif";
+  ctx.strokeStyle=cssVar("--grid");ctx.fillStyle=cssVar("--dim");ctx.lineWidth=1;
+  sc.ticks.forEach(function(t){ var y=YP(t);
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+W,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(fmtPx(t),padL-5,y+4); });
+  [0,25,50,75,100].forEach(function(t){ var y=YS(t);
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+W,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(t,padL-5,y+4); });
+  ctx.textAlign="left";ctx.fillStyle=cssVar("--dim");
+  ctx.fillText("K線",padL+2,padT-4);
+  ctx.fillText(mode==="high"?"逃頂分":mode==="low"?"抄底分":"逃頂／抄底分",padL+2,scoreTop-6);
+  var bw=Math.max(2,W/n*0.62);
+  bars.forEach(function(b,i){
+    var col=b.c>=b.o?cssVar("--green"):cssVar("--red");
+    ctx.strokeStyle=col;ctx.fillStyle=col;
+    ctx.beginPath();ctx.moveTo(X(i),YP(b.h));ctx.lineTo(X(i),YP(b.l));ctx.stroke();
+    var y1=YP(Math.max(b.o,b.c)),y2=YP(Math.min(b.o,b.c));
+    ctx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1));
+  });
+  var series=[];
+  if(mode!=="low")series.push({name:"逃頂分",color:cssVar("--red"),data:hist.high});
+  if(mode!=="high")series.push({name:"抄底分",color:cssVar("--green"),data:hist.low});
+  series.forEach(function(x){
+    ctx.strokeStyle=x.color;ctx.lineWidth=2;ctx.beginPath();
+    var started=false;
+    x.data.forEach(function(v,i){
+      if(v==null||!isFinite(v)){started=false;return;}
+      if(!started){ctx.moveTo(X(i),YS(v));started=true;}
+      else ctx.lineTo(X(i),YS(v)); });
+    ctx.stroke();
+    for(var i=x.data.length-1;i>=0;i--){ if(x.data[i]!=null){
+      ctx.fillStyle=x.color;ctx.beginPath();ctx.arc(X(i),YS(x.data[i]),3,0,7);ctx.fill();break; } }
+  });
+  ctx.fillStyle=cssVar("--dim");ctx.textAlign="center";
+  var step=Math.max(1,Math.ceil(n/6));
+  for(var i=0;i<n;i+=step)ctx.fillText(mmdd(hist.labels[i]),X(i),H-6);
+  if(n>1&&(n-1)%step!==0)ctx.fillText(mmdd(hist.labels[n-1]),X(n-1),H-6);
+  if(hoverIdx!=null&&hoverIdx>=0&&hoverIdx<n){
+    ctx.strokeStyle=cssVar("--dim");ctx.setLineDash([3,3]);
+    ctx.beginPath();ctx.moveTo(X(hoverIdx),padT);ctx.lineTo(X(hoverIdx),scoreTop+scoreH);ctx.stroke();
+    ctx.setLineDash([]);
+    series.forEach(function(x){ var v=x.data[hoverIdx];
+      if(v!=null){ctx.fillStyle=x.color;ctx.beginPath();ctx.arc(X(hoverIdx),YS(v),4,0,7);ctx.fill();} });
+  }
+  cv._geom={padL:padL,W:W,n:n};
+}
+function bindScoreKHover(cv,hist,bars,getMode){
+  function move(e){
+    var g=cv._geom;if(!g)return;
+    var rect=cv.getBoundingClientRect();
+    var px=(e.touches?e.touches[0].clientX:e.clientX)-rect.left;
+    var idx=Math.floor((px-g.padL)/g.W*g.n);
+    idx=Math.max(0,Math.min(g.n-1,idx));
+    drawScoreK(cv,hist,bars,getMode(),idx);
+    var b=bars[idx],tip=$("#tip"),mode=getMode();
+    var lines=["<b>"+esc(hist.labels[idx])+"</b>","開 "+fmtPx(b.o)+" 高 "+fmtPx(b.h),
+      "低 "+fmtPx(b.l)+" 收 "+fmtPx(b.c)];
+    if(mode!=="low")lines.push('<span style="color:'+cssVar("--red")+'">●</span> 逃頂分：'+(hist.high[idx]==null?"—":hist.high[idx]));
+    if(mode!=="high")lines.push('<span style="color:'+cssVar("--green")+'">●</span> 抄底分：'+(hist.low[idx]==null?"—":hist.low[idx]));
+    tip.innerHTML=lines.join("<br>");tip.style.display="block";
+    var cx=e.touches?e.touches[0].clientX:e.clientX;
+    var cy=e.touches?e.touches[0].clientY:e.clientY;
+    tip.style.left=Math.min(window.innerWidth-270,cx+14)+"px";
+    tip.style.top=Math.max(8,cy-10)+"px";
+  }
+  function leave(){ $("#tip").style.display="none"; drawScoreK(cv,hist,bars,getMode(),null); }
+  cv.addEventListener("mousemove",move);cv.addEventListener("mouseleave",leave);
+  cv.addEventListener("touchstart",move,{passive:true});
+  cv.addEventListener("touchmove",move,{passive:true});
+  cv.addEventListener("touchend",leave);
+}
 function lineCard(body,spec,note){
   var legend=spec.series.map(function(x){
     return '<span><i style="background:'+x.color+'"></i>'+esc(x.name)+"</span>"; }).join("");
@@ -881,18 +968,36 @@ function renderCharts(info,data,ind,panels){
       :[{v:49,label:"明確過熱 49",color:cssVar("--red")},{v:45,label:"偏熱警戒 45",color:cssVar("--yellow")},
         {v:54,label:"明確低估 54",color:cssVar("--green")}];
     var lastI=hist.high.length-1;
-    lineCard(body,{labels:hist.labels,yMin:0,yMax:100,height:240,thresholds:thr,
-      fmtY:function(v){return Math.round(v);},aria:"逃頂抄底分數歷史",
-      series:[
-        {name:"逃頂分",color:cssVar("--red"),data:hist.high,fmt:function(v){return v+" 分";}},
-        {name:"抄底分",color:cssVar("--green"),data:hist.low,fmt:function(v){return v+" 分";}}
-      ]},
-      "逐日以當日收盤＋當日可得資料重算（同空間版做法）。最新點 "+hist.labels[lastI]+
+    var view=bars.slice(bars.length-hist.labels.length);
+    var note="上圖 K 線、下圖分數，同一時間軸對齊方便比較；逐日以當日收盤＋當日可得資料重算（同空間版做法）。最新點 "+hist.labels[lastI]+
       "：逃頂 "+(hist.high[lastI]==null?"—":hist.high[lastI])+"／抄底 "+
       (hist.low[lastI]==null?"—":hist.low[lastI])+"。"+
       (hist.missing?"其中 "+hist.missing+" 日無籌碼資料留空（斷線）。":"")+
       (info.kind==="tw"?"估值用 FinMind PE/PB；TDCC 集保抓不到，該維歷史與當下同以 0 分計（簡化版）。"
-        :"資費為日均、恐懼貪婪逐日對齊；OI/鏈上/總經無歷史源以 0 分計（簡化版），歷史分可能低於空間版。"));
+        :"資費為日均、恐懼貪婪逐日對齊；OI/鏈上/總經無歷史源以 0 分計（簡化版），歷史分可能低於空間版。");
+    body.innerHTML='<div class="seg" role="group" aria-label="分數顯示切換">'+
+      [["high","逃頂"],["low","抄底"],["both","兩者"]].map(function(o){
+        return '<button type="button" data-mode="'+o[0]+'"'+
+          (state.scoreMode===o[0]?' class="on" aria-pressed="true"':' aria-pressed="false"')+
+          '>'+o[1]+"</button>"; }).join("")+"</div>"+
+      '<div class="legend"><span><i style="background:var(--green)"></i>K線漲</span>'+
+      '<span><i style="background:var(--red)"></i>K線跌／逃頂分</span>'+
+      '<span><i style="background:var(--green)"></i>抄底分</span></div>'+
+      '<canvas class="chart" role="img" aria-label="逃頂抄底分數與K線對齊圖"></canvas>'+
+      '<p class="note">'+note+"</p>";
+    var cv=body.querySelector("canvas");
+    function draw(){ drawScoreK(cv,hist,view,state.scoreMode,null); }
+    state.charts.push(draw);draw();
+    bindScoreKHover(cv,hist,view,function(){return state.scoreMode;});
+    body.querySelectorAll(".seg button").forEach(function(btn){
+      btn.addEventListener("click",function(){
+        state.scoreMode=btn.getAttribute("data-mode");
+        body.querySelectorAll(".seg button").forEach(function(b){
+          var on=b===btn;b.classList.toggle("on",on);
+          b.setAttribute("aria-pressed",on?"true":"false"); });
+        draw();
+      });
+    });
   })();
   /* 2 量價 */
   (function(){
