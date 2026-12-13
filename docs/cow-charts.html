@@ -97,7 +97,7 @@
   <section class="dims" id="dims"></section>
 
   <main class="grid" id="grid">
-    <section class="card wide" id="c1"><h2><span class="no">1</span>主圖（K線相關序列，勾選自選＋日期範圍）</h2><div class="body"></div></section>
+    <section class="card wide" id="c1"><h2><span class="no">1</span>主圖（同一張疊加，勾選自選＋日期範圍）</h2><div class="body"></div></section>
     <section class="card" id="c3"><h2><span class="no">2</span>週／月位置區間</h2><div class="body"></div></section>
     <section class="card" id="c7"><h2><span class="no">3</span>多維雷達</h2><div class="body"></div></section>
   </main>
@@ -744,110 +744,111 @@ function buildMainModel(info,data,ind){
   return {bars:bars,series:s};
 }
 function drawMain(cv,model,view,layers,hoverIdx){
+  /* 單一繪圖區疊加：K線價格為主軸（左），分數 0-100 與其他序列正規化 0-100% 共用右軸，
+     量柱半透明疊在底部。不再上下子圖分區。 */
   var bars=model.bars.slice(view.from,view.to+1);
   var n=bars.length;
   var extraIds=["foreign","trust","fin","short","funding","oi"].filter(function(id){return layers[id];});
-  var panes=[];
-  if(layers.k||layers.atr)panes.push({id:"price",h:250,label:"價格"+(layers.atr?"（EMA20±2ATR）":"")});
-  if(layers.vol)panes.push({id:"vol",h:64,label:"成交量"});
-  if(layers.high||layers.low)panes.push({id:"score",h:128,label:"逃頂／抄底分"});
-  if(extraIds.length)panes.push({id:"extra",h:128,label:"其他序列（各依自身可見區間正規化）"});
-  if(!panes.length)panes.push({id:"price",h:250,label:"價格"});
-  var padL=52,padR=12,padT=18,padB=24,gap=30;
-  var H=padT+padB+panes.reduce(function(a,p){return a+p.h;},0)+gap*(panes.length-1);
+  var hasScore=layers.high||layers.low;
+  var hasOverlay=hasScore||extraIds.length>0;
+  var padL=52,padR=hasOverlay?44:12,padT=20,padB=24;
+  var H=460;
   var s=setupCanvas(cv,H),ctx=s.ctx,W=s.w-padL-padR;
-  var top=padT;
-  panes.forEach(function(p){p.top=top;top+=p.h+gap;});
+  var plotH=H-padT-padB, plotB=padT+plotH;
   function X(i){return padL+(i+0.5)/n*W;}
   ctx.font="11px system-ui,sans-serif";ctx.lineWidth=1;
-  function paneGrid(p,ticks,fmt){
-    ctx.strokeStyle=cssVar("--grid");ctx.fillStyle=cssVar("--dim");
-    ticks.forEach(function(t){
-      var y=p.top+(t.frac)*(p.h);
-      ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+W,y);ctx.stroke();
-      ctx.textAlign="right";ctx.fillText(fmt(t.v),padL-5,y+4);
-    });
-    ctx.textAlign="left";ctx.fillStyle=cssVar("--dim");
-    ctx.fillText(p.label,padL+2,p.top-5);
-  }
-  function line(data,color,yFn,dash){
-    ctx.strokeStyle=color;ctx.lineWidth=1.8;
+  function line(data,color,yFn,dash,width,alpha){
+    ctx.strokeStyle=color;ctx.lineWidth=width||1.8;
+    ctx.globalAlpha=alpha==null?1:alpha;
     if(dash)ctx.setLineDash(dash);
     ctx.beginPath();var started=false;
     data.forEach(function(v,i){
       if(v==null||!isFinite(v)){started=false;return;}
       if(!started){ctx.moveTo(X(i),yFn(v));started=true;}else ctx.lineTo(X(i),yFn(v));
     });
-    ctx.stroke();ctx.setLineDash([]);
+    ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
   }
-  panes.forEach(function(p){
-    if(p.id==="price"){
-      var vals=[];
-      bars.forEach(function(b){vals.push(b.h,b.l);});
-      if(layers.atr)for(var i=view.from;i<=view.to;i++){
-        if(model.series.upper[i]!=null)vals.push(model.series.upper[i],model.series.lower[i]);}
-      var sc=niceTicks(Math.min.apply(null,vals),Math.max.apply(null,vals),4);
-      var Y=function(v){return p.top+(sc.hi-v)/(sc.hi-sc.lo)*p.h;};
-      paneGrid(p,sc.ticks.map(function(t){return {v:t,frac:(sc.hi-t)/(sc.hi-sc.lo)};}),fmtPx);
-      if(layers.atr){
-        line(model.series.upper.slice(view.from,view.to+1),cssVar("--accent"),Y,[5,4]);
-        line(model.series.lower.slice(view.from,view.to+1),cssVar("--accent"),Y,[5,4]);
-        line(model.series.ema20.slice(view.from,view.to+1),cssVar("--yellow"),Y,null);
-      }
-      if(layers.k){
-        var bw=Math.max(1.5,Math.min(14,W/n*0.62));
-        bars.forEach(function(b,i){
-          var col=b.c>=b.o?cssVar("--green"):cssVar("--red");
-          ctx.strokeStyle=col;ctx.fillStyle=col;
-          ctx.beginPath();ctx.moveTo(X(i),Y(b.h));ctx.lineTo(X(i),Y(b.l));ctx.stroke();
-          var y1=Y(Math.max(b.o,b.c)),y2=Y(Math.min(b.o,b.c));
-          ctx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1));
-        });
-      }else{
-        line(bars.map(function(b){return b.c;}),cssVar("--text"),Y,null);
-      }
-    }
-    if(p.id==="vol"){
-      var vmax=Math.max.apply(null,bars.map(function(b){return b.v||0;}))||1;
-      paneGrid(p,[{v:vmax,frac:0},{v:0,frac:1}],function(v){return v>=1e8?Math.round(v/1e8)+"億":v>=1e4?Math.round(v/1e4)+"萬":fmtInt(v);});
-      var bw2=Math.max(1.5,Math.min(14,W/n*0.62));
-      bars.forEach(function(b,i){
-        var vh=(b.v||0)/vmax*p.h;
-        ctx.fillStyle=b.c>=b.o?cssVar("--green"):cssVar("--red");
-        ctx.globalAlpha=.75;
-        ctx.fillRect(X(i)-bw2/2,p.top+p.h-vh,bw2,vh);
-        ctx.globalAlpha=1;
-      });
-    }
-    if(p.id==="score"){
-      var YS=function(v){return p.top+(100-v)/100*p.h;};
-      paneGrid(p,[0,25,50,75,100].map(function(t){return {v:t,frac:(100-t)/100};}),
-        function(v){return String(v);});
-      if(layers.high)line(model.series.high.slice(view.from,view.to+1),cssVar("--red"),YS,null);
-      if(layers.low)line(model.series.low.slice(view.from,view.to+1),cssVar("--green"),YS,null);
-    }
-    if(p.id==="extra"){
-      paneGrid(p,[{v:100,frac:0},{v:50,frac:.5},{v:0,frac:1}],function(v){return v+"%";});
-      extraIds.forEach(function(id){
-        var data=model.series[id].slice(view.from,view.to+1);
-        var vals=data.filter(function(v){return v!=null&&isFinite(v);});
-        if(vals.length<2)return;
-        var lo=Math.min.apply(null,vals),hi=Math.max.apply(null,vals);
-        if(hi===lo){hi+=1;lo-=1;}
-        var layer=LAYERS.filter(function(l){return l.id===id;})[0];
-        line(data,cssVar(layer.color),function(v){return p.top+(hi-v)/(hi-lo)*p.h;},null);
-      });
-    }
+  /* 價格主軸範圍 */
+  var vals=[];
+  bars.forEach(function(b){vals.push(b.h,b.l);});
+  if(layers.atr)for(var i=view.from;i<=view.to;i++){
+    if(model.series.upper[i]!=null)vals.push(model.series.upper[i],model.series.lower[i]);}
+  var sc=niceTicks(Math.min.apply(null,vals),Math.max.apply(null,vals),5);
+  var Y=function(v){return padT+(sc.hi-v)/(sc.hi-sc.lo)*plotH;};
+  /* 右軸：分數 0-100 / 正規化 0-100% */
+  var YR=function(v){return padT+(100-v)/100*plotH;};
+  /* 格線＋左軸價格 */
+  ctx.strokeStyle=cssVar("--grid");ctx.fillStyle=cssVar("--dim");
+  sc.ticks.forEach(function(t){
+    var y=Y(t);
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+W,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(fmtPx(t),padL-5,y+4);
   });
+  if(hasOverlay){
+    ctx.textAlign="left";
+    [0,25,50,75,100].forEach(function(t){
+      ctx.fillStyle=cssVar("--dim");
+      ctx.fillText(hasScore&&!extraIds.length?String(t):t+"%",padL+W+5,YR(t)+4);
+    });
+  }
+  ctx.textAlign="left";ctx.fillStyle=cssVar("--dim");
+  ctx.fillText("價格"+(layers.atr?"（EMA20±2ATR）":"")+
+    (hasOverlay?"　右軸："+(hasScore?"逃頂/抄底分":"")+
+      (hasScore&&extraIds.length?"＋":"")+(extraIds.length?"其他序列正規化":""):""),padL+2,padT-6);
+  /* 量柱：底部半透明疊加（最高佔繪圖區 18%） */
+  if(layers.vol){
+    var vmax=Math.max.apply(null,bars.map(function(b){return b.v||0;}))||1;
+    var bw2=Math.max(1.5,Math.min(14,W/n*0.62));
+    bars.forEach(function(b,i){
+      var vh=(b.v||0)/vmax*plotH*0.18;
+      ctx.fillStyle=b.c>=b.o?cssVar("--green"):cssVar("--red");
+      ctx.globalAlpha=.32;
+      ctx.fillRect(X(i)-bw2/2,plotB-vh,bw2,vh);
+      ctx.globalAlpha=1;
+    });
+  }
+  /* ATR 通道＋EMA20 */
+  if(layers.atr){
+    line(model.series.upper.slice(view.from,view.to+1),cssVar("--accent"),Y,[5,4],1.4,.85);
+    line(model.series.lower.slice(view.from,view.to+1),cssVar("--accent"),Y,[5,4],1.4,.85);
+    line(model.series.ema20.slice(view.from,view.to+1),cssVar("--yellow"),Y,null,1.4,.9);
+  }
+  /* K線（或收盤線） */
+  if(layers.k){
+    var bw=Math.max(1.5,Math.min(14,W/n*0.62));
+    bars.forEach(function(b,i){
+      var col=b.c>=b.o?cssVar("--green"):cssVar("--red");
+      ctx.strokeStyle=col;ctx.fillStyle=col;
+      ctx.beginPath();ctx.moveTo(X(i),Y(b.h));ctx.lineTo(X(i),Y(b.l));ctx.stroke();
+      var y1=Y(Math.max(b.o,b.c)),y2=Y(Math.min(b.o,b.c));
+      ctx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1));
+    });
+  }else{
+    line(bars.map(function(b){return b.c;}),cssVar("--text"),Y,null,1.8,1);
+  }
+  /* 逃頂/抄底分：0-100 右軸疊加，粗線 */
+  if(layers.high)line(model.series.high.slice(view.from,view.to+1),cssVar("--red"),YR,null,2.2,.95);
+  if(layers.low)line(model.series.low.slice(view.from,view.to+1),cssVar("--green"),YR,null,2.2,.95);
+  /* 其他序列：各依自身可見區間正規化到 0-100 疊加，虛線區分 */
+  extraIds.forEach(function(id){
+    var data=model.series[id].slice(view.from,view.to+1);
+    var vs=data.filter(function(v){return v!=null&&isFinite(v);});
+    if(vs.length<2)return;
+    var lo=Math.min.apply(null,vs),hi=Math.max.apply(null,vs);
+    if(hi===lo){hi+=1;lo-=1;}
+    var layer=LAYERS.filter(function(l){return l.id===id;})[0];
+    line(data.map(function(v){return v==null?null:(v-lo)/(hi-lo)*100;}),
+      cssVar(layer.color),YR,[6,3],1.7,.95);
+  });
+  /* 日期軸 */
   ctx.fillStyle=cssVar("--dim");ctx.textAlign="center";
   var step=Math.max(1,Math.ceil(n/6));
   var longRange=n>200;
-  for(var i=0;i<n;i+=step)ctx.fillText(longRange?bars[i].date.slice(0,7):mmdd(bars[i].date),X(i),H-7);
+  for(var j=0;j<n;j+=step)ctx.fillText(longRange?bars[j].date.slice(0,7):mmdd(bars[j].date),X(j),H-7);
   if(n>1&&(n-1)%step!==0)ctx.fillText(longRange?bars[n-1].date.slice(0,7):mmdd(bars[n-1].date),X(n-1),H-7);
   if(hoverIdx!=null&&hoverIdx>=0&&hoverIdx<n){
     ctx.strokeStyle=cssVar("--dim");ctx.setLineDash([3,3]);
-    ctx.beginPath();ctx.moveTo(X(hoverIdx),padT);
-    ctx.lineTo(X(hoverIdx),panes[panes.length-1].top+panes[panes.length-1].h);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(X(hoverIdx),padT);ctx.lineTo(X(hoverIdx),plotB);ctx.stroke();
     ctx.setLineDash([]);
   }
   cv._geom={padL:padL,W:W,n:n};
@@ -881,7 +882,7 @@ function renderMain(info,data,ind){
     return '<button type="button" data-preset="'+o[0]+'"'+
       (state.range.preset===o[0]?' class="on"':'')+">"+o[1]+"</button>";
   }).join("");
-  body.innerHTML='<canvas class="chart" role="img" aria-label="主圖：K線與勾選序列時間軸對齊"></canvas>'+
+  body.innerHTML='<canvas class="chart" role="img" aria-label="主圖：K線與勾選序列同一張圖疊加"></canvas>'+
     '<div class="mainctl"><div class="seg" role="group" aria-label="日期範圍快捷">'+presets+"</div>"+
     '<label>起 <input type="date" id="rangeFrom" min="'+firstDate+'" max="'+lastDate+'" value="'+state.range.from+'"></label>'+
     '<label>訖 <input type="date" id="rangeTo" min="'+firstDate+'" max="'+lastDate+'" value="'+state.range.to+'"></label></div>'+
@@ -910,8 +911,8 @@ function renderMain(info,data,ind){
     drawMain(cv,model,v,state.layers,hover==null?null:hover);
     var n=v.to-v.from+1;
     body.querySelector("#mainNote").textContent=
-      "顯示 "+bars[v.from].date+" ~ "+bars[v.to].date+"（"+n+" 根日K），所有序列同一時間軸對齊；"+
-      "圖下方勾選自選顯示。法人累計/融資融券/資金費率/OI 在「其他序列」區各依自身可見區間正規化，實際值看滑鼠提示。"+
+      "顯示 "+bars[v.from].date+" ~ "+bars[v.to].date+"（"+n+" 根日K），所有序列同一張圖疊加；"+
+      "圖下方勾選自選顯示，全部疊在同一張圖：價格左軸，逃頂/抄底分 0-100 與法人累計/融資融券/資金費率/OI（各依自身可見區間正規化 0-100%、虛線）共用右軸，量柱半透明疊底部，實際值看滑鼠提示。"+
       (info.kind==="tw"?"籌碼歷史約近 2 年（FinMind），更早區間該序列留空；分數簡化版（TDCC 0 分）。":
        info.kind==="crypto"?"資金費率/OI 歷史有限，超出範圍留空；分數簡化版（OI/鏈上/總經 0 分）。":
        "美股無逃頂/抄底與籌碼序列，該勾選停用。");
