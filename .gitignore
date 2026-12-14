@@ -57,3 +57,6 @@ tests/season_v2_*_result.txt
 # SQLite WAL 暫存檔（連線開著時自動產生，collector 的 git add db/ 會誤收，2026-11-18）
 *.db-shm
 *.db-wal
+
+# .env 備份檔（2026-12-14）
+.env.bak*
