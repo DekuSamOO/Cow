@@ -4,7 +4,6 @@ service/news.py
 
 來源（兩類，盡量各抓數則後聚合去重，非單純 fallback 鏈）：
   媒體 (media)：
-    - CryptoCompare News API（免費無金鑰，含 tags/categories）
     - Cointelegraph RSS
     - CoinDesk RSS
     - Decrypt RSS
@@ -150,30 +149,6 @@ def _is_btc_crypto(item: "NewsItem") -> bool:
 # ──────────────────────────────────────────────────────────────────────────
 # 各來源 fetcher
 # ──────────────────────────────────────────────────────────────────────────
-def _fetch_cryptocompare(limit: int) -> List[NewsItem]:
-    r = safe_get(
-        "https://min-api.cryptocompare.com/data/v2/news/?lang=EN",
-        timeout=8, verify=SSL_VERIFY, headers=_HEADERS,
-    )
-    raw = (r.json().get("Data") or [])[:limit]
-    items: List[NewsItem] = []
-    for a in raw:
-        ts = a.get("published_on")
-        published = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
-        tags = [t.strip() for t in (a.get("tags") or "").split("|") if t.strip()][:3]
-        items.append(NewsItem(
-            title=(a.get("title") or "").strip(),
-            url=a.get("url", ""),
-            source=a.get("source_info", {}).get("name") or a.get("source", "CryptoCompare"),
-            source_type="media",
-            published_at=published,
-            tags=tags,
-            image_url=a.get("imageurl") or None,
-            raw_summary=_clean_html(a.get("body"))[:300],
-        ))
-    return items
-
-
 def _fetch_cointelegraph(limit: int) -> List[NewsItem]:
     r = safe_get("https://cointelegraph.com/rss", timeout=6, verify=SSL_VERIFY, headers=_HEADERS)
     return _parse_rss(r.content, "Cointelegraph", limit)
@@ -213,7 +188,6 @@ def fetch_trending_coins(limit: int = 7) -> List[str]:
 
 
 _SOURCES = [
-    lambda n=_PER_SOURCE: _fetch_cryptocompare(n),
     lambda n=_PER_SOURCE: _fetch_cointelegraph(n),
     lambda n=_PER_SOURCE: _fetch_coindesk(n),
     lambda n=_PER_SOURCE: _fetch_decrypt(n),

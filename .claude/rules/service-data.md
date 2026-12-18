@@ -15,7 +15,7 @@ paths:
 ## service 層 fallback chain（讀 code 看不出順序，改動前必看）
 
 ```
-歷史K線：本地DB → Yahoo → Binance → Kraken → CryptoCompare（五層）
+歷史K線：本地DB → Yahoo → Binance → Kraken（四層；CryptoCompare 2026-12-18 移除，端點改強制 API key）
 即時價格：Binance 現貨 → Kraken Ticker → 本地 15m DB 最新一筆（三層）
 宏觀：FRED CSV → Yahoo → FRED 備援 → 靜態 _FALLBACK（四層）
 ```

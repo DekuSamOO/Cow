@@ -14,7 +14,7 @@ paths:
 
 Reddit `hot.json` 對公司 IP 與雲端共享 IP 均回 403（IP 層級，換 UA 無效）→ 改用
 CoinGecko `/search/trending`。X 免費 API 已關閉，不納入。
-媒體源：CryptoCompare News ＋ Cointelegraph/CoinDesk/Decrypt RSS（`service/news.py`）。
+媒體源：Cointelegraph/CoinDesk/Decrypt RSS（`service/news.py`）。CryptoCompare News 2026-12-18 移除（端點改強制 API key，回 401）。
 
 ### 13. 新聞中文化省 token 三層（`service/news_i18n.py`）
 

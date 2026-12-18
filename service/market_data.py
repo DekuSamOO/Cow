@@ -7,7 +7,6 @@ service/market_data.py
   1st: Yahoo Finance (yfinance)
   2nd: Binance REST API（直接 HTTP，不依賴 ccxt）— 部分 Streamlit Cloud IP 被 451 封鎖
   3rd: Kraken 公開 API — 無地理限制，適合 Streamlit Cloud/GitHub Actions
-  4th: CryptoCompare 公開 API — 有 2010 年起完整 BTC 日線歷史，分頁抓取
 """
 import os
 import time
@@ -190,82 +189,6 @@ def fetch_kraken_daily(start_date_str):
 
     return df
 
-def fetch_cryptocompare_daily(start_date_str):
-    """
-    第四備援：從 CryptoCompare 公開 API 抓取 BTC/USD 日線歷史。
-    - 無需 API Key，免費端點
-    - 分頁倒序抓取（toTs 往前推）
-    """
-    url = "https://min-api.cryptocompare.com/data/v2/histoday"
-    start_ts = int(datetime.strptime(start_date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
-    now_ts = int(datetime.now(timezone.utc).timestamp())
-
-    all_rows = []
-    to_ts = now_ts  # 從當前時間往前翻頁
-
-    for _ in range(20):  # 最多 20 頁 × 2000 = 40,000 天，足以覆蓋 BTC 全歷史
-        try:
-            resp = safe_get(
-                url,
-                params={
-                    "fsym": "BTC",
-                    "tsym": "USD",
-                    "limit": 2000,
-                    "toTs": to_ts,
-                },
-                timeout=20,
-                verify=SSL_VERIFY,
-                headers={"User-Agent": "Mozilla/5.0"},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-
-            if data.get("Response") != "Success":
-                logger.warning(f"[CryptoCompare] API 返回錯誤: {data.get('Message', '未知')}")
-                break
-
-            rows = data.get("Data", {}).get("Data", [])
-            if not rows:
-                break
-
-            # 過濾掉 time=0 或 close=0 的無效行
-            valid = [r for r in rows if r.get("time", 0) > 0 and r.get("close", 0) > 0]
-            all_rows.extend(valid)
-
-            # 最早一筆時間戳
-            earliest_ts = min(r["time"] for r in valid)
-            if earliest_ts <= start_ts:
-                break  # 已覆蓋目標起始日期，不再繼續
-
-            # 往更早翻頁（減 1 天避免重複）
-            to_ts = earliest_ts - 86_400
-            time.sleep(0.3)
-
-        except Exception as e:
-            logger.warning(f"[CryptoCompare] 分頁請求失敗: {e}")
-            break
-
-    if not all_rows:
-        return pd.DataFrame()
-
-    df = pd.DataFrame(all_rows)
-    df["date"] = pd.to_datetime(df["time"], unit="s")
-    df.set_index("date", inplace=True)
-    # 只保留 OHLCV 欄位，並轉為 float
-    df = df[["open", "high", "low", "close", "volumeto"]].copy()
-    df.rename(columns={"volumeto": "volume"}, inplace=True)
-    df = df.astype(float)
-
-    # 過濾到 start_date_str 之後的數據
-    df = df[df.index >= pd.Timestamp(start_date_str)]
-    df = df[~df.index.duplicated(keep="last")]
-    df.sort_index(inplace=True)
-
-    if df.index.tz is not None:
-        df.index = df.index.tz_localize(None)
-
-    return df
-
 
 @st.cache_data(ttl=300)
 def fetch_market_data():
@@ -370,7 +293,7 @@ def fetch_market_data():
             logger.warning(f"[Market] 安全網也失敗: {e}")
 
     if btc_final.empty:
-        logger.error("[Market] ❌ 所有備援均失敗（本地DB / Yahoo / Binance / Kraken / CryptoCompare）")
+        logger.error("[Market] ❌ 所有備援均失敗（本地DB / Yahoo / Binance / Kraken）")
         return pd.DataFrame(), pd.DataFrame()
 
     # ── 壞時間戳防護：縫合備援偶爾回傳單位解析錯誤的時間戳（落到 ~1969/1970 epoch 0），

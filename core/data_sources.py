@@ -67,7 +67,6 @@ def build_btc_history_chain(session) -> FallbackChain:
         read_btc_daily,
         fetch_binance_daily,
         fetch_kraken_daily,
-        fetch_cryptocompare_daily,
         has_local_data
     )
     import yfinance as yf
@@ -88,14 +87,11 @@ def build_btc_history_chain(session) -> FallbackChain:
         ("Yahoo Finance", fetch_yf),
         ("Binance REST", fetch_binance_daily),
         ("Kraken", fetch_kraken_daily),
-        ("CryptoCompare", fetch_cryptocompare_daily)
     ])
 
 def build_btc_stitch_chain(session) -> FallbackChain:
-    from service.market_data import (
-        fetch_kraken_daily,
-        fetch_cryptocompare_daily
-    )
+    # CryptoCompare 已移除（2026-12-18）：端點改為強制 API key，回 401
+    from service.market_data import fetch_kraken_daily
     import yfinance as yf
     
     def fetch_yf(start_date):
@@ -107,5 +103,4 @@ def build_btc_stitch_chain(session) -> FallbackChain:
     return FallbackChain("BTC_Stitch", [
         ("Yahoo Finance", fetch_yf),
         ("Kraken", fetch_kraken_daily),
-        ("CryptoCompare", fetch_cryptocompare_daily)
     ])
