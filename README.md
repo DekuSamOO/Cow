@@ -1,6 +1,6 @@
-# Cow — 比特幣投資戰情室 v3.75
+# Cow — 比特幣投資戰情室 v3.77
 
-> **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。
+> **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
 > [!info] 2026-12-03 改名
 > 升槓桿窗口（開窗）→ **低檔加碼**；熊底確認（D3）→ **熊市結束**。程式識別字（`leverage_window`、`d3_*`、`D3_GRID_LIQ_PRICE`）與筆記檔名未改；歷史紀錄保留當時名稱。
@@ -20,7 +20,7 @@
 | 3 | 💰 雙幣理財 | Black-Scholes APY 試算、行權價梯形視覺化、Delta 風險估算、動態無風險利率 |
 | 4 | ⏳ 時光機回測 | 自訂區間波段 PnL（可調參數滑桿 + 🔬 最佳參數搜尋，並行加速）、雙幣滾倉回測、牛市雷達準確度驗證（含 MA50 視覺化）、**📈 多週期回測（日線宏觀過濾 + 15m 精確進場，防先視偏誤）**、**🚀 Walk-Forward 無先視回測（逐日推進，可選簡化或六層進階出場機制）** |
 | 📰 | 加密新聞輿情 | Dashboard 速覽下方：CryptoCompare/Cointelegraph/CoinDesk/Decrypt 多來源聚合去重、**Gemini 中文化標題＋小結**、AI 情緒燈號、分類 filter、CoinGecko 24h 熱搜 |
-| 🤖 | 決策速報推播 | 透過 GitHub Actions（cron-job.org 準時觸發）每 6 小時 (台灣 **00:00 / 06:00 / 12:00 / 18:00**) 自動抓取大盤與指標數據，發送高質感 Flex Message 決策面板至 LINE（含**新聞輿情區塊**）|
+| 🤖 | 決策速報推播 | 透過 GitHub Actions（cron-job.org 準時觸發）一天 3 次 (台灣 **09:30 / 13:30 / 18:30**) 自動抓取大盤與指標數據，發送高質感 Flex Message 決策面板至 LINE（含**新聞輿情區塊**）|
 
 ---
 
@@ -33,6 +33,7 @@ BTC_WATCH.py        BTC 雙向監控終端儀表板**正本**（2026-06-10 起�
 watcher.py          通用標的監控入口：`python watcher.py` 輸入代號 → classify_symbol 自動判市場路由 —— BTC→完整 BitcoinMonitor；其他幣對→參數化 BitcoinMonitor(is_btc=False, top_cap=68/low_cap=72) 跑逃頂/抄底；台股→UniversalMonitor 台股分支（趨勢方向±100＋台股逃頂/抄底**七維/四維面板**〔v0.5/v0.4，2026-07-02 全市場 swing 回測拍板：逃頂核心六維＋量價背離疊加、抄底四維，反指標/雜訊維已移除〕＋三軸融合操作訊號 banner，籌碼/估值隨日線每小時隨 service.tw_chip.get_chip_bundle 刷新；四源全 None 的斷線空殼視為失敗、保留上一輪並 5 分鐘短週期重試）；美股（海外股 `intl_stock` 亦同，但盤中／收盤判定改讀 Yahoo meta 的交易所時區與時段，見 `trading_session`）→UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能，操作列由 `compute_trend_stance` 給；美股純 OHLCV 逃頂/抄底面板 2026-07-06 已撤下〔C1，回測近雜訊〕，台股籌碼未就緒時亦走此分支）。即時成交量＋台股週轉率（成交量÷已發行股數，`service.tw_chip.get_shares_outstanding`）與量能分位（**近 5 日均量**在個股自身歷史同口徑均量的 midrank 排名，非量比倍數；盤中排除尚未結算的今日棒）隨現價同步顯示。main 為 while 迴圈（儀表板內 b 重選代號／e 記錄已執行／q 結束）；畫框/面板/K 線側欄/可中斷等待 helper（_panel/_panel_stance/_print_with_kline 等）共用 `core/term_ui.py` 單一來源（W-7，2026-07-06 自 BTC_WATCH 抽出，BTC_WATCH 僅保留相容 re-export）；三軸融合 `_composite_panel` 定義於本檔；右側全高 **K 線側欄**同 BTC_WATCH（`_print_with_kline` 共用 helper，近 30 日日線、終端機過窄/資料不足自動退回單欄）。**波段執行可靠度三件套（2026-07-04，v3.30）**：①「交易計畫」面板——`watch_plan.json`（已入 .gitignore，範本 `watch_plan.example.json`）預寫進場區/停損/目標/倉位/有效期，面板顯示各價位距現價 % 與風報比 R，盤中改檔下一輪 60s 生效；②警戒引擎（core/watch_alerts）——觸價（入進場區/破停損/達目標）與 composite 訊號變化本地響鈴＋橫幅，遲滯防抖（觸發解除武裝、回撤 0.5% 才重武裝），每輪並順帶檢查 watch_plan 其餘標的觸價（背景警戒，盯一檔不漏他檔，上限 8 檔）；③觸發/執行日誌 `logs/watch_journal.jsonl`（gitignore；事件含觸發當下 trend/逃頂/抄底/action 快照，e 鍵記「已依計畫執行」）。穩定性（2026-07-04 稽核批1/2）：代號打錯（永久失敗）直接回選單不無限重試、暫時性失敗 3 次自動回上層且重試等待期間 b/q 可用、日線刷新失敗沿用 <1h 舊快取＋畫面標註（現價線獨立每 60s 不受影響）、prompt Ctrl+C/EOF 乾淨結束；上櫃股 resolved symbol 快取（不再每輪白打 .TW 404）。**異族審查修正（2026-12-02，v3.75）**：首抓依錯誤原因分流（網路／429／5xx 重試，404／無資料才判代號無效）、新股不足 50 根直接回選單、快取年齡顯示真實值、52 週位置與 ATR 風控列吃即時價、海外股以交易所當地日期判今日棒、計畫檔代號正規化（`2330.TW`＝`2330`）、告警狀態於日誌與響鈴完成後才提交、即時量依報價日期標「今日／MM-DD」
 
 docs/
+  cow-charts.html         單檔瀏覽器圖表版（2026-12-13）：純前端、canvas 自繪不依賴 CDN，雙擊即開；瀏覽器直抓公開 API（台股 FinMind、加密 OKX＋alternative.me、美股 Yahoo 直連→三個公開 CORS 代理依序試）。三張卡：①主圖（K 線／成交量／EMA20±2ATR 通道／逃頂分／抄底分／外資・投信累計／融資・融券餘額／資金費率／OI 同一張疊加，勾選開關＋1M/3M/6M/1Y/全部＋自訂起訖日）②週／月位置區間 ③多維雷達。評分是 `relative_high*`／`relative_low*`／`trend_direction` 的 **JS 重抄版**（無法 import Python），瀏覽器抓不到的維度一律 0 分並標「簡化版」；**改 Python 權重／門檻時要同步改此檔**（見 CLAUDE.md〈單檔 HTML 版是評分的第二份實作〉）
   tw-us-data-sources.md   台股/美股資料源細節正本（2026-08-05 自 CLAUDE.md 搬出）：TWSE/TPEx 端點與欄序、Accept-Encoding 勿帶 br、MI_MARGN 前日+今日餘額、TDCC GET→POST CSRF 爬法與持股分級、上櫃 TPEx fallback 三日檔、股本 API 兩坑
 
 collector/
@@ -110,7 +111,7 @@ strategy/
 
 scripts/
   move_attribution.py      BTC 異常波動歸因（2026-10-30）：視窗內 15 分 K 收盤價最大峰谷當事件區間，六幣（BTC/ETH/SOL/XRP/BNB/DOGE）比同步（起動時間差 ≤30 分）、照比例（對 BTC 的 beta，取前 30 天 1h 報酬、時間戳對齊）、殘差 z（|z|≥2 標「個別幣多跌一截」），疊加幣安−Coinbase 價差、BTC 永續 OI、資金費率、`db/macro_events.json` 與美股開收盤時點、標普期貨／美元指數／美債（Yahoo）、RSS 新聞標題，判定「全市場／BTC 個別／混合」。只讀公開 API 與本地 JSON、不寫檔不推播；門檻為描述性、未經回測，**不改任何 SOP 動作**；待庵 agent〈波動歸因模式〉呼叫。`--hours`、`--end`（台北時間）、`--json`；測試 `tests/test_move_attribution.py`
-  daily_line_notify.py     GitHub Actions 雲端自動推播腳本（Kraken 備援，台灣 00:00 / 06:00 / 12:00 / 18:00 每 6 小時，含新聞輿情、逃頂警報分級/分數Δ/遲滯狀態機、OI 快照過期警告、週日傍晚場次加推文字週報，時段閘門 hour<17 早退使本地/手動執行也僅傍晚才發；另含 maybe_send_leverage_window_alert 每日低檔加碼哨兵，AHR999 與距 ATH 兩道閘門同時成立即啟動低檔加碼、**分批以「訊號日」累計、解除只暫停不歸零；成立與解除兩條計數皆同日去重（計日曆天不計場次）**；另含 maybe_send_bear_bottom_confirm_alert 熊市結束哨兵，成立即只推一次、語意為「本輪熊市視為結束→低檔加碼可能不再觸發」，推播直接附 `d3_grid_plan` 算好的 L=2 網格下限/上限/格數/強平粗估，**馬丁不換現貨、續跑當網格的強平緩衝**（2026-08-26 拍板取代舊版「馬丁全額換現貨」，vault `1a BTC部位SOP` 情境二 F-2）；推播另附例外註記：本輪情境一已觸發過低檔加碼、B 沒投完時，保證金改為剩餘 B、馬丁已平倉無緩衝、不回填 `D3_GRID_LIQ_PRICE`（2026-11-12 拍板）；c1 與 c3 互斥時另推一次熊市結束死結告警（`_maybe_send_d3_deadlock_alert`，解除即清旗標）；另含 maybe_send_d3_grid_buffer_alert，現價跌破 `config_private.D3_GRID_LIQ_PRICE × 1.10` 推一次「兩台馬丁全平注資」（`D3_GRID_LIQ_PRICE` 為 None 時整段略過）。低檔加碼與熊市結束的判定邏輯與門檻皆委由 `core/leverage_window`，本檔只負責取數與組推播文案；另含 maybe_send_hedge_batch_alert 套保分批建倉哨兵 G3，門檻與視窗取自 `core/sentinel_board`，RSI 一律用**收完的日線收盤**、每批只推一次、**兩源對拍通過才推建倉**（主源 `fetch_market_data` 日線 vs 對拍源 15m DB 重採樣成 1D＝回測口徑；分歧或對拍源不可得改推「先不要建倉」每批一次；對拍源只落後 1 天視為 DB 尚未 push、本場不推），收完日線落後超過 `HEDGE_MAX_CLOSED_BAR_LAG_DAYS`=1 天不推建倉。**共用守門兩道**：`_maybe_send_data_gap_alert`（低檔加碼／熊市結束／熊市結束網格緩衝／套保建倉四個會影響下單的哨兵取不到資料就推「[哨兵失明]」，恢復清旗標；逃頂與合成行動刻意不納入）、`_state_chain_broken`（還原到的 state artifact 超過 `STATE_STALE_HOURS`=30 小時就不送「只推一次」的建倉類指示、改推「[狀態鏈斷裂]」，套用於套保建倉與熊市結束））
+  daily_line_notify.py     GitHub Actions 雲端自動推播腳本（Kraken 備援，台灣 09:30 / 13:30 / 18:30 一天 3 次，含新聞輿情、逃頂警報分級/分數Δ/遲滯狀態機、OI 快照過期警告、週日傍晚場次加推文字週報，時段閘門 hour<17 早退使本地/手動執行也僅傍晚才發；另含 maybe_send_leverage_window_alert 每日低檔加碼哨兵，AHR999 與距 ATH 兩道閘門同時成立即啟動低檔加碼、**分批以「訊號日」累計、解除只暫停不歸零；成立與解除兩條計數皆同日去重（計日曆天不計場次）**；另含 maybe_send_bear_bottom_confirm_alert 熊市結束哨兵，成立即只推一次、語意為「本輪熊市視為結束→低檔加碼可能不再觸發」，推播直接附 `d3_grid_plan` 算好的 L=2 網格下限/上限/格數/強平粗估，**馬丁不換現貨、續跑當網格的強平緩衝**（2026-08-26 拍板取代舊版「馬丁全額換現貨」，vault `1a BTC部位SOP` 情境二 F-2）；推播另附例外註記：本輪情境一已觸發過低檔加碼、B 沒投完時，保證金改為剩餘 B、馬丁已平倉無緩衝、不回填 `D3_GRID_LIQ_PRICE`（2026-11-12 拍板）；c1 與 c3 互斥時另推一次熊市結束死結告警（`_maybe_send_d3_deadlock_alert`，解除即清旗標）；另含 maybe_send_d3_grid_buffer_alert，現價跌破 `config_private.D3_GRID_LIQ_PRICE × 1.10` 推一次「兩台馬丁全平注資」（`D3_GRID_LIQ_PRICE` 為 None 時整段略過）。低檔加碼與熊市結束的判定邏輯與門檻皆委由 `core/leverage_window`，本檔只負責取數與組推播文案；另含 maybe_send_hedge_batch_alert 套保分批建倉哨兵 G3，門檻與視窗取自 `core/sentinel_board`，RSI 一律用**收完的日線收盤**、每批只推一次、**兩源對拍通過才推建倉**（主源 `fetch_market_data` 日線 vs 對拍源 15m DB 重採樣成 1D＝回測口徑；分歧或對拍源不可得改推「先不要建倉」每批一次；對拍源只落後 1 天視為 DB 尚未 push、本場不推），收完日線落後超過 `HEDGE_MAX_CLOSED_BAR_LAG_DAYS`=1 天不推建倉。**共用守門兩道**：`_maybe_send_data_gap_alert`（低檔加碼／熊市結束／熊市結束網格緩衝／套保建倉四個會影響下單的哨兵取不到資料就推「[哨兵失明]」，恢復清旗標；逃頂與合成行動刻意不納入）、`_state_chain_broken`（還原到的 state artifact 超過 `STATE_STALE_HOURS`=30 小時就不送「只推一次」的建倉類指示、改推「[狀態鏈斷裂]」，套用於套保建倉與熊市結束））
   price_alert.py           GitHub Actions 每小時價格警報（cron-job.org 每小時第 47 分 dispatch、GitHub cron 第 17 分備援；防守線＝config.ALERT_PRICE_LOW；文案由 config.DEFENSE_LADDER 三階推移表動態組裝，含同日去重 + armed 遲滯：跌破推一次、回升門檻+$500 才重新武裝。觸發價/釋出量等真實數字自 2026-07-06 起改由私有來源載入，見 config_private.py.example。**2026-08-21 起 ALERT_PRICE_LOW 與第 1 階觸發價解耦**——馬丁止盈重啟會讓階梯觸發價上飄並改變執行順序，警報價則刻意不跟漲，定位為「高於全部三階、留足台股 T+2 的獨立預警價」，守門判準為 >= 而非 ==。**2026-11-13 起 LINE 首響改送 Flex**（`builders.build_defense_flex`），Flex 被拒時自動退回純文字；三連響與 Telegram 維持文字。**防守事件期間**：再下探到 `DEFENSE_LADDER` 某一階觸發價另推該階到價（2026-11-20，每階每事件一次、rearm 清空）；警報後 `DEFENSE_DECISION_WINDOW_H`=24 小時決策窗內依 `DEFENSE_REMINDER_HOURS`（1/2/3/6/12/18/24 小時）重推提醒、屆滿未行動＝預設不防守；跌破 `PREREG_PESSIMISTIC_FLOOR` 推 PREREG 事前保險絲〔決策卡一律走「不防守」〕；推送失敗不前進 state、下一小時重送）
   test_flex_message.py     本地端測試 LINE Flex Message 排版的除錯腳本（送出前過 `service.notification.core._outbound_allowed()` 閘門：本機預設只印摘要、不送；明確設 `DRY_RUN=0` 才會真送）
   test_compare_backtest.py 驗證腳本：對相同參數同時執行 swing.py 與 Walk-Forward，確認結果量級一致
@@ -424,7 +425,7 @@ tests/
 # 2. 本地測試 Flex Message 排版（經推播閘門：本機預設只印摘要不送；要真送須明確 DRY_RUN=0）
 python scripts/test_flex_message.py
 
-# 3. 推送後由 cron-job.org 在每日 00:00 / 06:00 / 12:00 / 18:00（台灣時間）觸發 GitHub Actions 自動發送
+# 3. 推送後由 cron-job.org 在每日 09:30 / 13:30 / 18:30（台灣時間）觸發 GitHub Actions 自動發送
 ```
 
 ---
@@ -465,8 +466,8 @@ streamlit run app.py
 
 本功能將每日市場快照升級為「決策輔助面板」，透過 GitHub Actions 定時觸發，無需本機常駐即可自動發送高質感 LINE Flex Message。
 
-**排程：** 2026-12-03 起由外部 **cron-job.org** 單一工作（crontab `0 */6 * * *`）準時呼叫 `workflow_dispatch` 觸發（工作時區 Asia/Taipei），`daily_line_notify.yml` 已不設 GitHub `schedule`——近 30 天 GitHub 排程三場實際都晚 6～8 小時（早場常下午才到）。`price_alert.yml` 同樣由 cron-job.org 每小時第 47 分觸發，GitHub cron 第 17 分留作備援。
-- 台灣時間 **00:00／06:00／12:00／18:00**（每 6 小時）。時段不可落在 08:00～09:00：日線 08:00 收、本機 collector 09:00 才 push 當日 15m DB（2026-09-16 套保第 3 批曾因 08:23 場讀到前一天 DB 漏推）；當日收盤由 12:00 場起判得到
+**排程：** 2026-12-03 起由外部 **cron-job.org** 單一工作（crontab `30 9,13,18 * * *`；12-03～12-14 曾為每 6 小時，LINE 月額度用盡後 2026-12-15 改回一天 3 次）準時呼叫 `workflow_dispatch` 觸發（工作時區 Asia/Taipei），`daily_line_notify.yml` 已不設 GitHub `schedule`——近 30 天 GitHub 排程三場實際都晚 6～8 小時（早場常下午才到）。`price_alert.yml` 同樣由 cron-job.org 每小時第 47 分觸發，GitHub cron 第 17 分留作備援。
+- 台灣時間 **09:30／13:30／18:30**（一天 3 次）。時段不可落在 08:00～09:00：日線 08:00 收、本機 collector 09:00 才 push 當日 15m DB（2026-09-16 套保第 3 批曾因 08:23 場讀到前一天 DB 漏推）；當日收盤由 09:30 場起判得到
 - 週日 18:00 這場加推週報（dispatch 時 `CRON_SCHEDULE` 為空，週報閘門以「週日且台北 ≥17 點」放行，一天只此一場）
 - 監控：本機夜間健檢 `~/.claude/nightly/nightly_health.py` 依時段檢查有沒有跑、workflow 有沒有被停用。回退＝加回三行 cron（UTC `23 1`／`39 5`／`27 10`＝舊 09:23／13:39／18:27）並停用 cron-job.org 戰情工作。
 
@@ -517,6 +518,14 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.77 (2026-12-13)
+**新增單檔 HTML 圖表版 `docs/cow-charts.html`：瀏覽器雙擊即開，台股／加密／美股共用一頁。**（commit `1f33446`～`0c77c66`）
+
+- **feat(docs)**: 純前端單檔（約 1,290 行），canvas 自繪、不依賴 CDN；資料由瀏覽器直抓公開 API——台股 FinMind（日線約 3 年＋法人／融資融券／PE·PB 約 2 年）、加密 OKX（日線最多 1,500 根、資金費率、OI）＋alternative.me 恐懼貪婪、美股 Yahoo chart（無 CORS 標頭，依序試直連與 allorigins／corsproxy.io／codetabs 三個公開代理）。抓不到的圖留空並寫出原因，不編造。
+- **feat(docs)**: 主圖把 K 線相關序列疊在同一張圖（不分子圖）：左軸價格，逃頂／抄底分 0–100 與其他序列各自正規化後共用右軸；11 個圖層勾選開關（依市場停用不適用的層）＋1M／3M／6M／1Y／全部快選與自訂起訖日。另有週／月位置區間卡與逃頂／抄底多維雷達卡；歷史逃頂／抄底分逐日重算最近 560 根。
+- **評分口徑**：台股逃頂七維／抄底四維、加密逃頂五維／抄底六維、趨勢方向四維，門檻與權重於 2026-12-13 逐項對照 `core/relative_high.py`、`relative_low.py`、`relative_high_tw.py`、`relative_low_tw.py`、`relative_universal.py`、`divergence.py` 一致。**與 Python 版的已知差異**（①～③都讓 HTML 版偏低；唯一反向是 Python 有 OI 分位時的 OI×Funding 假頂折減，HTML 版沒有 OI 分位所以不折）：①瀏覽器抓不到的維度記 0 分——台股 TDCC 集保、加密 ETF／SOPR／MVRV-Z／BTC.D／總經／OI 分位；②**抄底側的資費、RSI、恐懼貪婪只用絕對階梯**，Python 是「絕對階梯 ∪ PiT 滾動分位」取大（2026-08-25 重訂），所以本恐慌環境下 HTML 版抄底分會低於 Python；③OKX 資金費率歷史只回約 3 個月（實測 97 天），更早日期的歷史逃頂／抄底分不含資費子項。
+- **驗證**（2026-12-13，公司網路、無頭 Chrome 實跑）：2408（764 根）、BTCUSDT（1,500 根）正常出圖與評分，主圖、位置卡、雷達卡皆有內容；QQQ 直連與三個代理全部 `Failed to fetch`，頁面照設計留空並列出四個失敗原因。Python 程式未改，測試不受影響。
 
 ### v3.76 (2026-12-03)
 **排程改由 cron-job.org 準時觸發：GitHub schedule 延遲 6～8 小時、price_alert 12-02 整天 0 次。**

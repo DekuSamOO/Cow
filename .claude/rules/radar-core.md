@@ -56,6 +56,7 @@ dashboard（tab D2.5）**共用同一函式**，杜絕兩邊算法漂移。
   `structure`，分數算進總分卻不顯示，使用者無從判讀）；③三個消費端都要餵參數
   （`BTC_WATCH.py`、`tab_macro_compass::_gather_radar_externals`、
   `daily_line_notify::_compute_radars`）。
+  另外 `docs/cow-charts.html` 的 JS 重抄版也要同步（見 CLAUDE.md〈單檔 HTML 版是評分的第二份實作〉）。
 
 ### 8. AHR999 冪律公式（舊版膨脹至 $177 萬）
 

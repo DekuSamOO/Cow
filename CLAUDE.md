@@ -71,6 +71,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 
 - **單一真實來源，勿各自重算**：最低價＝`core/bottom_floors.py::compute_all_bottom_estimates()`；
   逃頂／抄底／趨勢＝`core/relative_high.py`／`relative_low.py`／`trend_direction.py`，dashboard、`BTC_WATCH.py`、LINE 推播共用。
+  **唯一例外**：`docs/cow-charts.html`（瀏覽器單檔版）用 JS 重抄了一份門檻與權重 → 見〈單檔 HTML 版是評分的第二份實作〉。
 - **三軸要合看**：可同時「強多頭＋逃頂高」或「空頭＋抄底高」——**勿純憑估值接刀**。
 - **⚠️ OI×Funding 假頂折減仍 NOT VERIFIED**（樣本不足非網路問題）：只准折減不准灌分、
   OI 無資料不折減。**不得移除、也不得轉正**。
@@ -115,6 +116,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 | 22 | 偵測器的觸發點與缺值處理 | rules/radar-core.md |
 | 23 | 測試自己會騙人的兩種形狀 | rules/testing.md |
 | 24 | 改輸出格式要同時改 repo 外的解析器 | 本檔下方 |
+| 25 | 單檔 HTML 版是評分的第二份實作 | 本檔下方 |
 
 ### 11. 派網 Bot API 不支援幣本位網格與馬丁格爾
 
@@ -144,6 +146,21 @@ SOP／哨兵等腳本的**文字輸出**有 repo 外的消費者用 regex 解析
 2. 一起改，並用新輸出實跑一次下游（面板看得到數字、不是只看 repo 測試）。
 
 repo 測試抓不到這類壞法——消費者不在 repo 裡。
+
+### 25. 單檔 HTML 版是評分的第二份實作
+
+`docs/cow-charts.html`（2026-12-13 加入）在瀏覽器裡用 JS 重抄了 `relative_high*`／`relative_low*`／
+`trend_direction`／`divergence` 的門檻、權重、分級階梯（瀏覽器不能 import Python，只能抄）。
+**沒有任何測試會因為兩邊不一致而轉紅。**
+
+**規則**：改 `WEIGHTS`／`WEIGHTS_*_TW`、任何子項門檻、`*_meta` 分級階梯、背離參數時，同一個改動內
+grep `docs/cow-charts.html` 對應函式（`twHigh`／`twLow`／`cryptoPanels`／`panelMeta`／`trendScore`／`detectDiv`）一起改，
+再用瀏覽器開一次看分數有變。
+
+**已知且刻意保留的差異**（README v3.77 有完整說明）：瀏覽器抓不到的維度記 0 分；抄底側資費／RSI／恐懼貪婪
+只用絕對階梯、沒有 PiT 分位那一半；資費歷史只有約 3 個月。差異方向幾乎都是「HTML 版分數偏低」；
+唯一反向是逃頂側 OI×Funding 假頂折減（Python 有 OI 分位時才折、HTML 版沒有 OI 分位所以不折）。
+**不要拿 HTML 版分數去對 Python 版的門檻下結論**。
 
 ---
 
