@@ -1,4 +1,4 @@
-# Cow — 比特幣投資戰情室 v3.77
+# Cow — 比特幣投資戰情室 v3.78
 
 > **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
@@ -33,7 +33,7 @@ BTC_WATCH.py        BTC 雙向監控終端儀表板**正本**（2026-06-10 起�
 watcher.py          通用標的監控入口：`python watcher.py` 輸入代號 → classify_symbol 自動判市場路由 —— BTC→完整 BitcoinMonitor；其他幣對→參數化 BitcoinMonitor(is_btc=False, top_cap=68/low_cap=72) 跑逃頂/抄底；台股→UniversalMonitor 台股分支（趨勢方向±100＋台股逃頂/抄底**七維/四維面板**〔v0.5/v0.4，2026-07-02 全市場 swing 回測拍板：逃頂核心六維＋量價背離疊加、抄底四維，反指標/雜訊維已移除〕＋三軸融合操作訊號 banner，籌碼/估值隨日線每小時隨 service.tw_chip.get_chip_bundle 刷新；四源全 None 的斷線空殼視為失敗、保留上一輪並 5 分鐘短週期重試）；美股（海外股 `intl_stock` 亦同，但盤中／收盤判定改讀 Yahoo meta 的交易所時區與時段，見 `trading_session`）→UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能，操作列由 `compute_trend_stance` 給；美股純 OHLCV 逃頂/抄底面板 2026-07-06 已撤下〔C1，回測近雜訊〕，台股籌碼未就緒時亦走此分支）。即時成交量＋台股週轉率（成交量÷已發行股數，`service.tw_chip.get_shares_outstanding`）與量能分位（**近 5 日均量**在個股自身歷史同口徑均量的 midrank 排名，非量比倍數；盤中排除尚未結算的今日棒）隨現價同步顯示。main 為 while 迴圈（儀表板內 b 重選代號／e 記錄已執行／q 結束）；畫框/面板/K 線側欄/可中斷等待 helper（_panel/_panel_stance/_print_with_kline 等）共用 `core/term_ui.py` 單一來源（W-7，2026-07-06 自 BTC_WATCH 抽出，BTC_WATCH 僅保留相容 re-export）；三軸融合 `_composite_panel` 定義於本檔；右側全高 **K 線側欄**同 BTC_WATCH（`_print_with_kline` 共用 helper，近 30 日日線、終端機過窄/資料不足自動退回單欄）。**波段執行可靠度三件套（2026-07-04，v3.30）**：①「交易計畫」面板——`watch_plan.json`（已入 .gitignore，範本 `watch_plan.example.json`）預寫進場區/停損/目標/倉位/有效期，面板顯示各價位距現價 % 與風報比 R，盤中改檔下一輪 60s 生效；②警戒引擎（core/watch_alerts）——觸價（入進場區/破停損/達目標）與 composite 訊號變化本地響鈴＋橫幅，遲滯防抖（觸發解除武裝、回撤 0.5% 才重武裝），每輪並順帶檢查 watch_plan 其餘標的觸價（背景警戒，盯一檔不漏他檔，上限 8 檔）；③觸發/執行日誌 `logs/watch_journal.jsonl`（gitignore；事件含觸發當下 trend/逃頂/抄底/action 快照，e 鍵記「已依計畫執行」）。穩定性（2026-07-04 稽核批1/2）：代號打錯（永久失敗）直接回選單不無限重試、暫時性失敗 3 次自動回上層且重試等待期間 b/q 可用、日線刷新失敗沿用 <1h 舊快取＋畫面標註（現價線獨立每 60s 不受影響）、prompt Ctrl+C/EOF 乾淨結束；上櫃股 resolved symbol 快取（不再每輪白打 .TW 404）。**異族審查修正（2026-12-02，v3.75）**：首抓依錯誤原因分流（網路／429／5xx 重試，404／無資料才判代號無效）、新股不足 50 根直接回選單、快取年齡顯示真實值、52 週位置與 ATR 風控列吃即時價、海外股以交易所當地日期判今日棒、計畫檔代號正規化（`2330.TW`＝`2330`）、告警狀態於日誌與響鈴完成後才提交、即時量依報價日期標「今日／MM-DD」
 
 docs/
-  cow-charts.html         單檔瀏覽器圖表版（2026-12-13）：純前端、canvas 自繪不依賴 CDN，雙擊即開；瀏覽器直抓公開 API（台股 FinMind、加密 OKX＋alternative.me、美股 Yahoo 直連→三個公開 CORS 代理依序試）。三張卡：①主圖（K 線／成交量／EMA20±2ATR 通道／逃頂分／抄底分／外資・投信累計／融資・融券餘額／資金費率／OI 同一張疊加，勾選開關＋1M/3M/6M/1Y/全部＋自訂起訖日）②週／月位置區間 ③多維雷達。評分是 `relative_high*`／`relative_low*`／`trend_direction` 的 **JS 重抄版**（無法 import Python），瀏覽器抓不到的維度一律 0 分並標「簡化版」；**改 Python 權重／門檻時要同步改此檔**（見 CLAUDE.md〈單檔 HTML 版是評分的第二份實作〉）
+  cow-charts.html         單檔瀏覽器圖表版（2026-12-13）：純前端、canvas 自繪不依賴 CDN，雙擊即開；瀏覽器直抓公開 API（台股 FinMind、加密 OKX＋alternative.me、美股 Yahoo 直連→三個公開 CORS 代理依序試）。三張卡：①主圖（K 線／成交量／EMA20±2ATR 通道／逃頂分／抄底分／外資・投信累計／融資・融券餘額／資金費率／OI 同一張疊加，勾選開關＋1M/3M/6M/1Y/全部＋自訂起訖日）②週／月位置區間 ③多維雷達。評分是 `relative_high*`／`relative_low*`／`trend_direction` 的 **JS 重抄版**（無法 import Python），瀏覽器抓不到的維度不加分、顯示「—」並標出缺多少分；主圖滑到哪天其他卡片就顯示那天（點一下固定）；**改 Python 權重／門檻時要同步改此檔**（見 CLAUDE.md〈單檔 HTML 版是評分的第二份實作〉）
   tw-us-data-sources.md   台股/美股資料源細節正本（2026-08-05 自 CLAUDE.md 搬出）：TWSE/TPEx 端點與欄序、Accept-Encoding 勿帶 br、MI_MARGN 前日+今日餘額、TDCC GET→POST CSRF 爬法與持股分級、上櫃 TPEx fallback 三日檔、股本 API 兩坑
 
 collector/
@@ -518,6 +518,16 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.78 (2026-12-23)
+**圖表版 `docs/cow-charts.html`：滑到哪天整頁就顯示那天，並修正缺資料被當 0 分、漲跌顏色相反。**
+
+- **feat(docs)**: 主圖滑到某一天，摘要卡、維度明細、週／月位置、雷達同步改成那天收盤後的狀態（只用到那天為止的 K 棒，不看未來）；點一下固定、←／→ 換天、Esc 或「回到最新」還原。分數與主圖上的逃頂／抄底線同一個來源（`panelsAt`）。
+- **fix(docs)**: 台股盤後法人先公布、融資與估值較晚，舊版只要當天有法人就採用，融資與估值變「無資料」記 0 分。改為三種都公布的最近一天整組採用（最多退 7 天，規則同 `service/tw_chip.py::get_chip_bundle`），並標出用的是哪天；主圖分數線的最新一天同步改用此規則。實例 2408（2026-12-23 盤後）：逃頂 2→4、抄底 20→25。
+- **fix(docs)**: 沒有資料的維度顯示「—」並標出缺多少分，雷達標「缺」；總分算法不變（缺的維度仍不加分），門檻與權重未動。
+- **fix(docs)**: 前一檔還在載入就按另一檔時，較晚回來的前一檔不再蓋掉畫面（成功與失敗都只認最後一次查詢）。
+- **fix(docs)**: 漲跌色統一為紅漲綠跌（K 線、成交量、趨勢分原本相反），集中在 `--up`／`--down` 兩個變數。
+- **驗證**：新舊兩版對同一份資料逐日對拍——2408 共 535 天只有籌碼未到齊的最新一天不同、BTCUSDT 560 天全同；QQQ 以事先下載的資料測互動（瀏覽器直抓仍失敗）。Python 程式未改，未跑測試。
 
 ### v3.77 (2026-12-13)
 **新增單檔 HTML 圖表版 `docs/cow-charts.html`：瀏覽器雙擊即開，台股／加密／美股共用一頁。**（commit `1f33446`～`0c77c66`）

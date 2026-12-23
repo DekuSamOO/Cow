@@ -11,6 +11,7 @@
     --bg:#0d1117; --card:#161c24; --card2:#1b232f; --line:#26303d; --grid:#232c38;
     --text:#e6edf3; --dim:#93a1b0; --accent:#4da3ff; --red:#ff5c5c; --green:#2fce8f;
     --yellow:#ffcc4d; --orange:#ff9440; --pink:#ff7ab8; --chip:#1f2937;
+    --up:var(--red); --down:var(--green); /* 漲跌色：台股慣例紅漲綠跌，全頁只用這兩個 */
   }
   @media (prefers-color-scheme: light){
     :root{ --bg:#eef1f5; --card:#ffffff; --card2:#f4f7fa; --line:#d7dee7; --grid:#e3e9f0;
@@ -81,6 +82,16 @@
   .layer input{width:18px;height:18px;accent-color:var(--accent)}
   .layer .dot{display:inline-block;width:14px;height:4px;border-radius:2px}
   .layer.off{opacity:.38;cursor:not-allowed}
+  .dimrow.na{color:var(--dim)}
+  #c1 canvas{cursor:crosshair}
+  #daybar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:40;display:none;align-items:center;gap:12px;
+    max-width:calc(100vw - 24px);background:var(--card2);border:1px solid var(--accent);border-radius:12px;padding:8px 14px;
+    font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.35);pointer-events:none}
+  #daybar.on{display:flex}
+  #daybar.pin{pointer-events:auto}
+  #daybar .h{color:var(--dim);font-size:12px}
+  #daybar button{display:none;min-height:34px;padding:4px 12px;font-size:13px;white-space:nowrap}
+  #daybar.pin button{display:block}
 </style>
 </head>
 <body>
@@ -97,7 +108,7 @@
   <section class="dims" id="dims"></section>
 
   <main class="grid" id="grid">
-    <section class="card wide" id="c1"><h2><span class="no">1</span>主圖（同一張疊加，勾選自選＋日期範圍）</h2><div class="body"></div></section>
+    <section class="card wide" id="c1"><h2><span class="no">1</span>主圖（滑到哪天，其他卡片就顯示那天；點一下固定）</h2><div class="body"></div></section>
     <section class="card" id="c3"><h2><span class="no">2</span>週／月位置區間</h2><div class="body"></div></section>
     <section class="card" id="c7"><h2><span class="no">3</span>多維雷達</h2><div class="body"></div></section>
   </main>
@@ -105,6 +116,7 @@
   <footer id="foot"></footer>
 </div>
 <div id="tip"></div>
+<div id="daybar" role="status"><span class="t"></span><button type="button" id="dayreset">回到最新</button></div>
 <script>
 "use strict";
 /* Cow 圖表儀表板（單檔版）
@@ -299,30 +311,30 @@ function twHigh(ind,chip){
   var technical={name:"技術衰竭",score:dS+rS,max:30,
     label:"背離×"+div.n+"；RSI "+(rsi==null?"—":Math.round(rsi))};
   var valuation;
-  if(!chip.valuation)valuation={name:"估值過高",score:0,max:30,label:"估值 無資料"};
+  if(!chip.valuation)valuation={name:"估值過高",score:0,max:30,na:true,label:"估值 無資料"};
   else{ var pe=chip.valuation.pe,pb=chip.valuation.pb,peS=0,pbS=0;
     if(pe!=null&&pe>0)peS=pe>=40?16:pe>=25?9:pe>=18?4:0;
     if(pb!=null&&pb>0)pbS=pb>=5?14:pb>=3?8:pb>=2?3:0;
     valuation={name:"估值過高",score:peS+pbS,max:30,
       label:"PE "+(pe==null?"—":pe.toFixed(1))+"；PB "+(pb==null?"—":pb.toFixed(2))}; }
   var snap=volSnapshot(ind.bars),volume;
-  if(!snap)volume={name:"量能見頂",score:0,max:18,label:"量能 資料不足"};
+  if(!snap)volume={name:"量能見頂",score:0,max:18,na:true,label:"量能 資料不足"};
   else{ var pct=snap.pctile;
     volume={name:"量能見頂",max:18,
       score:pct>=0.95?18:pct>=0.85?12:pct>=0.70?6:0,
       label:"5日均量 "+Math.round(pct*100)+" 分位"}; }
   var chg=chip.finChgPct,leverage;
-  if(chg==null)leverage={name:"槓桿過熱",score:0,max:10,label:"融資 無資料"};
+  if(chg==null)leverage={name:"槓桿過熱",score:0,max:10,na:true,label:"融資 無資料"};
   else leverage={name:"槓桿過熱",max:10,score:chg>=5?10:chg>=3?7:chg>=1?3:0,
     label:"融資餘額日增 "+signed(chg)+"%"};
   var net=chip.totalNet,institution;
-  if(net==null)institution={name:"法人派發",score:0,max:4,label:"法人 無資料"};
+  if(net==null)institution={name:"法人派發",score:0,max:4,na:true,label:"法人 無資料"};
   else{ var av=avgVol(ind.bars),ratio=av?net/av*100:null;
     if(ratio===null)institution={name:"法人派發",score:net<0?2:0,max:4,label:"法人 "+(net<0?"賣超":"買超/平")};
     else institution={name:"法人派發",max:4,
       score:ratio<=-20?4:ratio<=-8?2:ratio<=-3?1:0,
       label:"法人 "+signed(ratio,0)+"% 均量"}; }
-  var tdcc={name:"籌碼鬆動",score:0,max:8,label:"集保 TDCC 瀏覽器抓不到，0 分（簡化版）"};
+  var tdcc={name:"籌碼鬆動",score:0,max:8,na:true,label:"集保 TDCC 瀏覽器抓不到"};
   var vp=rescale(volPriceTop(ind.bars),8); vp.name="量價背離";
   var dims=[technical,valuation,volume,leverage,institution,tdcc,vp];
   var score=Math.max(0,Math.min(100,dims.reduce(function(a,d){return a+d.score;},0)));
@@ -334,7 +346,7 @@ function twLow(ind,chip){
   if(chg==null)leverage={name:"槓桿清洗",score:0,max:30,label:"融資 無資料"};
   else leverage={name:"槓桿清洗",max:30,
     score:chg<=-5?30:chg<=-3?21:chg<=-1?10:0,label:"融資餘額日增 "+signed(chg)+"%"};
-  leverage=rescale(leverage,40); leverage.name="槓桿清洗";
+  leverage=rescale(leverage,40); leverage.name="槓桿清洗"; leverage.na=chg==null;
   var div=divergenceCombo(ind,"bottom");
   var dS=div.n>=2?17:div.n===1?Math.round(7+5*div.strength):0;
   var rsi=ind.last.RSI_14,rS=0;
@@ -343,14 +355,14 @@ function twLow(ind,chip){
     label:"背離×"+div.n+"；RSI "+(rsi==null?"—":Math.round(rsi))},30);
   technical.name="技術回穩";
   var net=chip.totalNet,institution;
-  if(net==null)institution={name:"法人吸籌",score:0,max:20,label:"法人 無資料"};
+  if(net==null)institution={name:"法人吸籌",score:0,max:20,na:true,label:"法人 無資料"};
   else{ var av=avgVol(ind.bars),ratio=av?net/av*100:null;
     if(ratio===null)institution={name:"法人吸籌",score:net>0?7:0,max:20,label:"法人 "+(net>0?"買超":"賣超/平")};
     else institution={name:"法人吸籌",max:20,
       score:ratio>=20?20:ratio>=8?13:ratio>=3?6:0,
       label:"法人 "+signed(ratio,0)+"% 均量"}; }
   var valuation;
-  if(!chip.valuation)valuation={name:"估值深跌",score:0,max:10,label:"估值 無資料"};
+  if(!chip.valuation)valuation={name:"估值深跌",score:0,max:10,na:true,label:"估值 無資料"};
   else{ var pe=chip.valuation.pe,pb=chip.valuation.pb,peS=0,pbS=0;
     if(pe!=null&&pe>0)peS=pe<10?5:pe<15?3:0;
     if(pb!=null&&pb>0)pbS=pb<1?5:pb<1.5?3:0;
@@ -367,7 +379,7 @@ function cryptoPanels(ind,ext){
   var ann=ext.funding8h==null?null:ext.funding8h*3*36500; /* funding8h 為小數，×3×365×100 = 年化% */
   var fS=0;
   if(ann!==null)fS=ann>=50?20:ann>=40?17:ann>=30?14:ann>=20?6:ann>=12?2:0;
-  var derivatives={name:"合約過熱",score:fS,max:30,
+  var derivatives={name:"合約過熱",score:fS,max:30,na:ann===null,
     label:"資費年化 "+(ann===null?"—":Math.round(ann)+"%")+"；OI 分位無歷史源 0 分（簡化版）"};
   var divT=divergenceCombo(ind,"top");
   var dS=divT.n>=2?18:divT.n===1?Math.round(8+4*divT.strength):0;
@@ -375,12 +387,12 @@ function cryptoPanels(ind,ext){
   if(rsi!=null)rS=rsi>=80?7:rsi>=75?5:rsi>=70?3:0;
   var technical={name:"技術衰竭",score:dS+rS,max:25,
     label:"背離×"+divT.n+"；RSI "+(rsi==null?"—":Math.round(rsi))};
-  var onchain={name:"鏈上派發",score:0,max:26,label:"ETF/SOPR/MVRV 無 CORS 源，0 分（簡化版）"};
+  var onchain={name:"鏈上派發",score:0,max:26,na:true,label:"ETF/SOPR/MVRV 瀏覽器抓不到"};
   var gS=0;
   if(ext.fng!=null)gS=ext.fng>=90?10:ext.fng>=80?8:ext.fng>=75?5:ext.fng>=70?3:0;
-  var sentiment={name:"情緒過熱",score:gS,max:15,
+  var sentiment={name:"情緒過熱",score:gS,max:15,na:ext.fng==null,
     label:"恐懼貪婪 "+(ext.fng==null?"—":Math.round(ext.fng))+"；BTC.D 無源 0 分"};
-  var macro={name:"總經逆風",score:0,max:10,label:"總經行事曆未內建，0 分（簡化版）"};
+  var macro={name:"總經逆風",score:0,max:10,na:true,label:"總經行事曆未內建"};
   var escDims=[derivatives,technical,onchain,sentiment,macro];
   var escScore=Math.max(0,Math.min(100,escDims.reduce(function(a,d){return a+d.score;},0)));
   var em=panelMeta("esc",escScore);
@@ -389,12 +401,12 @@ function cryptoPanels(ind,ext){
   var mayer=ind.last.Mayer,w200=ind.last.W200,mS=0,wS=0;
   if(mayer!=null)mS=mayer<0.8?13:mayer<1.0?8:mayer<1.2?4:0;
   if(w200!=null)wS=w200<1.0?12:w200<1.3?8:w200<2.0?4:0;
-  var cycle={name:"長週期深跌",score:mS+wS,max:25,
+  var cycle={name:"長週期深跌",score:mS+wS,max:25,na:mayer==null&&w200==null,
     label:"Mayer "+(mayer==null?"—（需730日）":mayer.toFixed(2)+"x")+
       "；200週 "+(w200==null?"—（需1400日）":w200.toFixed(2)+"x")};
   var lfS=0;
   if(ann!==null)lfS=ann<=-20?10:ann<=-10?8:ann<=-5?6:ann<=-2?3:ann<0?1:0;
-  var lderiv={name:"合約超冷",score:lfS,max:20,
+  var lderiv={name:"合約超冷",score:lfS,max:20,na:ann===null,
     label:"資費年化 "+(ann===null?"—":Math.round(ann)+"%")+"；OI 清洗無歷史源 0 分（簡化版）"};
   var divB=divergenceCombo(ind,"bottom");
   var bdS=divB.n>=2?14:divB.n===1?Math.round(6+4*divB.strength):0;
@@ -404,10 +416,10 @@ function cryptoPanels(ind,ext){
     label:"背離×"+divB.n+"；RSI "+(rsi==null?"—":Math.round(rsi))};
   var bgS=0;
   if(ext.fng!=null)bgS=ext.fng<=10?10:ext.fng<=20?8:ext.fng<=25?5:ext.fng<=30?3:0;
-  var bsent={name:"情緒恐慌",score:bgS,max:15,
+  var bsent={name:"情緒恐慌",score:bgS,max:15,na:ext.fng==null,
     label:"恐懼貪婪 "+(ext.fng==null?"—":Math.round(ext.fng))+"；BTC.D 無源 0 分"};
-  var bonchain={name:"鏈上吸籌",score:0,max:16,label:"ETF/SOPR/MVRV 無 CORS 源，0 分（簡化版）"};
-  var bmacro={name:"總經順風",score:0,max:10,label:"總經行事曆未內建，0 分（簡化版）"};
+  var bonchain={name:"鏈上吸籌",score:0,max:16,na:true,label:"ETF/SOPR/MVRV 瀏覽器抓不到"};
+  var bmacro={name:"總經順風",score:0,max:10,na:true,label:"總經行事曆未內建"};
   var lowDims=[cycle,lderiv,btech,bsent,bonchain,bmacro];
   var lowScore=Math.max(0,Math.min(100,lowDims.reduce(function(a,d){return a+d.score;},0)));
   var lm=panelMeta("low",lowScore);
@@ -433,6 +445,10 @@ function fetchTw(info){
       return {date:r.date,o:+r.open,h:+r.max,l:+r.min,c:+r.close,v:+r.Trading_Volume||null}; });
     if(bars.length<50)throw new Error("FinMind 日線僅 "+bars.length+" 根（代號不存在或新上市？）");
     var chipByDate={},insti=res[1],margin=res[2],per=res[3];
+    /* 三種籌碼各自公布到哪天，取最早的那個：之後的日子還沒到齊（見 chipAsOf） */
+    var ends=[insti,margin,per].filter(function(a){return a&&a.length;}).map(function(a){
+      return a.reduce(function(m,x){return x.date>m?x.date:m;},""); });
+    var chipCutoff=ends.length?ends.sort()[0]:null;
     function day(d){ return chipByDate[d]||(chipByDate[d]=
       {foreignNet:null,trustNet:null,totalNet:null,finBalance:null,finChgPct:null,shortBalance:null,valuation:null}); }
     if(insti)insti.forEach(function(r){ var d=day(r.date),net=(+r.buy||0)-(+r.sell||0);
@@ -446,7 +462,7 @@ function fetchTw(info){
       d.shortBalance=+r.ShortSaleTodayBalance||null; });
     if(per)per.forEach(function(r){ day(r.date).valuation=
       {pe:+r.PER||null,pb:+r.PBR||null,yieldPct:+r.dividend_yield||null}; });
-    return {bars:bars,chipByDate:chipByDate,
+    return {bars:bars,chipByDate:chipByDate,chipCutoff:chipCutoff,
       chipOk:!!insti,marginOk:!!margin,perOk:!!per,
       source:"FinMind（價量／法人／融資融券／PE·PB）"};
   });
@@ -690,30 +706,52 @@ function layerAvailable(info,id){
   if(id==="funding"||id==="oi")return info.kind==="crypto";
   return false;
 }
+/* 第 i 根該用哪一天的籌碼。盤後法人先出、融資與估值晚幾小時：沒到齊就整組退到三種都已公布的
+   那天（最多 7 天），規則同 service/tw_chip.py::get_chip_bundle。已到齊的日子一律用當天。 */
+function chipAsOf(data,i){
+  var date=data.bars[i].date,use=date,cut=data.chipCutoff;
+  if(cut&&date>cut&&(Date.parse(date)-Date.parse(cut))/86400000<=7)use=cut;
+  var c=data.chipByDate[use];
+  return c?{chip:c,asOf:use}:{chip:{totalNet:null,finChgPct:null,valuation:null},asOf:null};
+}
+function fngAt(data,date){
+  var ks=data._fngDates||(data._fngDates=Object.keys(data.fngByDate||{}).sort()),lo=0,hi=ks.length-1,ans=null;
+  while(lo<=hi){var mid=(lo+hi)>>1;
+    if(ks[mid]<=date){ans=data.fngByDate[ks[mid]];lo=mid+1;}else hi=mid-1;}
+  return ans;
+}
+/* 第 i 根收盤後的逃頂／抄底面板；美股沒有面板回 null。最新一根的加密資費與恐懼貪婪用即時值 */
+function panelsAt(info,data,i,ind){
+  if(info.kind==="us")return null;
+  var date=data.bars[i].date,p;
+  if(info.kind==="tw"){
+    var c=chipAsOf(data,i);
+    p=[twHigh(ind,c.chip),twLow(ind,c.chip)];p.asOf=c.asOf;
+    return p;
+  }
+  var last=i===data.bars.length-1,f=data.fundingByDate[date];
+  return cryptoPanels(ind,{funding8h:last&&data.fundingNow!=null?data.fundingNow:(f!=null?f:null),
+    fng:last&&data.fngNow!=null?data.fngNow:fngAt(data,date)});
+}
 function scoreSeries(info,data){
   var bars=data.bars,n=bars.length,high=new Array(n).fill(null),low=new Array(n).fill(null);
   if(info.kind==="us")return {high:high,low:low};
-  var start=Math.max(30,n-560);
-  var fngDates=data.fngByDate?Object.keys(data.fngByDate).sort():[];
-  function fngAt(date){
-    var lo=0,hi=fngDates.length-1,ans=null;
-    while(lo<=hi){var mid=(lo+hi)>>1;
-      if(fngDates[mid]<=date){ans=data.fngByDate[fngDates[mid]];lo=mid+1;}else hi=mid-1;}
-    return ans;
-  }
-  for(var i=start;i<n;i++){
-    var ind=indicators(bars.slice(0,i+1)),date=bars[i].date;
-    if(info.kind==="tw"){
-      var chip=data.chipByDate[date];
-      if(!chip)continue;
-      high[i]=twHigh(ind,chip).score;low[i]=twLow(ind,chip).score;
-    }else{
-      var ext={funding8h:data.fundingByDate[date]!=null?data.fundingByDate[date]:null,fng:fngAt(date)};
-      var p=cryptoPanels(ind,ext);
-      high[i]=p[0].score;low[i]=p[1].score;
-    }
+  data._panels={};
+  for(var i=Math.max(30,n-560);i<n;i++){
+    var p=panelsAt(info,data,i,indicators(bars.slice(0,i+1)));
+    data._panels[i]=p;
+    if(info.kind==="tw"&&!p.asOf)continue;
+    high[i]=p[0].score;low[i]=p[1].score;
   }
   return {high:high,low:low};
+}
+/* 某一天收盤後的整頁狀態：只用到那天為止的 K 棒，算過就留著 */
+function dayView(info,data,i){
+  var days=data._days||(data._days={});
+  if(days[i])return days[i];
+  var bars=data.bars.slice(0,i+1),ind=indicators(bars);
+  return days[i]={bars:bars,last:ind.last,trend:trendScore(ind),
+    panels:(data._panels&&data._panels[i])||panelsAt(info,data,i,ind)};
 }
 function buildMainModel(info,data,ind){
   var bars=data.bars,n=bars.length;
@@ -743,7 +781,7 @@ function buildMainModel(info,data,ind){
   }
   return {bars:bars,series:s};
 }
-function drawMain(cv,model,view,layers,hoverIdx){
+function drawMain(cv,model,view,layers,hoverIdx,pinIdx){
   /* 單一繪圖區疊加：K線價格為主軸（左），分數 0-100 與其他序列正規化 0-100% 共用右軸，
      量柱半透明疊在底部。不再上下子圖分區。 */
   var bars=model.bars.slice(view.from,view.to+1);
@@ -801,7 +839,7 @@ function drawMain(cv,model,view,layers,hoverIdx){
     var bw2=Math.max(1.5,Math.min(14,W/n*0.62));
     bars.forEach(function(b,i){
       var vh=(b.v||0)/vmax*plotH*0.18;
-      ctx.fillStyle=b.c>=b.o?cssVar("--green"):cssVar("--red");
+      ctx.fillStyle=b.c>=b.o?cssVar("--up"):cssVar("--down");
       ctx.globalAlpha=.32;
       ctx.fillRect(X(i)-bw2/2,plotB-vh,bw2,vh);
       ctx.globalAlpha=1;
@@ -817,7 +855,7 @@ function drawMain(cv,model,view,layers,hoverIdx){
   if(layers.k){
     var bw=Math.max(1.5,Math.min(14,W/n*0.62));
     bars.forEach(function(b,i){
-      var col=b.c>=b.o?cssVar("--green"):cssVar("--red");
+      var col=b.c>=b.o?cssVar("--up"):cssVar("--down");
       ctx.strokeStyle=col;ctx.fillStyle=col;
       ctx.beginPath();ctx.moveTo(X(i),Y(b.h));ctx.lineTo(X(i),Y(b.l));ctx.stroke();
       var y1=Y(Math.max(b.o,b.c)),y2=Y(Math.min(b.o,b.c));
@@ -851,10 +889,14 @@ function drawMain(cv,model,view,layers,hoverIdx){
     ctx.beginPath();ctx.moveTo(X(hoverIdx),padT);ctx.lineTo(X(hoverIdx),plotB);ctx.stroke();
     ctx.setLineDash([]);
   }
+  if(pinIdx!=null&&pinIdx>=0&&pinIdx<n){
+    ctx.strokeStyle=cssVar("--accent");ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(X(pinIdx),padT);ctx.lineTo(X(pinIdx),plotB);ctx.stroke();ctx.lineWidth=1;
+  }
   cv._geom={padL:padL,W:W,n:n};
   return H;
 }
-function renderMain(info,data,ind){
+function renderMain(info,data,ind,onDay){
   var body=bodyOf("c1");
   var model=buildMainModel(info,data,ind);
   var bars=model.bars,lastDate=bars[bars.length-1].date,firstDate=bars[0].date;
@@ -906,26 +948,44 @@ function renderMain(info,data,ind){
     if(id==="oi")return fmtInt(v)+" "+(info.base||"");
     return fmtPx(v);
   }
+  /* pin＝點選固定的那根、hov＝滑鼠所在的那根；其他卡片顯示 pin → hov → 最新 */
+  var pin=null,hov=null,queued=false;
+  function sync(){
+    if(queued)return;queued=true;
+    requestAnimationFrame(function(){queued=false;
+      if(state.data!==data)return; /* 已換標的 */
+      onDay(pin!=null?pin:hov!=null?hov:bars.length-1,pin!=null);});
+  }
+  function pick(e){
+    var g=cv._geom,rect=cv.getBoundingClientRect();
+    return view().from+Math.max(0,Math.min(g.n-1,Math.floor((e.clientX-rect.left-g.padL)/g.W*g.n)));
+  }
+  function rangeChanged(){
+    var v=view();if(pin!=null&&(pin<v.from||pin>v.to))pin=null;
+    draw(null);sync();
+  }
+  state.unpin=function(){pin=null;hov=null;draw(null);sync();};
+  state.step=function(d){
+    if(pin==null)return false;
+    var v=view();pin=Math.max(v.from,Math.min(v.to,pin+d));draw(null);sync();return true;
+  };
   function draw(hover){
     var v=view();
-    drawMain(cv,model,v,state.layers,hover==null?null:hover);
+    drawMain(cv,model,v,state.layers,hover==null?null:hover,pin==null?null:pin-v.from);
     var n=v.to-v.from+1;
     body.querySelector("#mainNote").textContent=
       "顯示 "+bars[v.from].date+" ~ "+bars[v.to].date+"（"+n+" 根日K），所有序列同一張圖疊加；"+
       "圖下方勾選自選顯示，全部疊在同一張圖：價格左軸，逃頂/抄底分 0-100 與法人累計/融資融券/資金費率/OI（各依自身可見區間正規化 0-100%、虛線）共用右軸，量柱半透明疊底部，實際值看滑鼠提示。"+
-      (info.kind==="tw"?"籌碼歷史約近 2 年（FinMind），更早區間該序列留空；分數簡化版（TDCC 0 分）。":
-       info.kind==="crypto"?"資金費率/OI 歷史有限，超出範圍留空；分數簡化版（OI/鏈上/總經 0 分）。":
+      (info.kind==="tw"?"籌碼歷史約近 2 年（FinMind），更早區間該序列留空；分數簡化版（缺 TDCC）。":
+       info.kind==="crypto"?"資金費率/OI 歷史有限，超出範圍留空；分數簡化版（缺 OI/鏈上/總經）。":
        "美股無逃頂/抄底與籌碼序列，該勾選停用。");
   }
   state.charts.push(function(){draw(null);});
   draw(null);
   cv.addEventListener("mousemove",function(e){
-    var g=cv._geom;if(!g)return;
-    var rect=cv.getBoundingClientRect();
-    var idx=Math.floor((e.clientX-rect.left-g.padL)/g.W*g.n);
-    idx=Math.max(0,Math.min(g.n-1,idx));
-    draw(idx);
-    var v=view(),gi=v.from+idx,b=bars[gi],tip=$("#tip");
+    if(!cv._geom)return;
+    var gi=pick(e),b=bars[gi],tip=$("#tip");
+    hov=gi;draw(gi-view().from);sync();
     var lines=["<b>"+esc(b.date)+"</b>"];
     if(state.layers.k||state.layers.atr)
       lines.push("開 "+fmtPx(b.o)+" 高 "+fmtPx(b.h)+" 低 "+fmtPx(b.l)+" 收 "+fmtPx(b.c));
@@ -942,7 +1002,11 @@ function renderMain(info,data,ind){
     tip.style.left=Math.min(window.innerWidth-280,e.clientX+14)+"px";
     tip.style.top=Math.max(8,e.clientY-10)+"px";
   });
-  cv.addEventListener("mouseleave",function(){$("#tip").style.display="none";draw(null);});
+  cv.addEventListener("mouseleave",function(){$("#tip").style.display="none";hov=null;draw(null);sync();});
+  cv.addEventListener("click",function(e){
+    if(!cv._geom)return;
+    var gi=pick(e);pin=pin===gi?null:gi;hov=gi;draw(gi-view().from);sync();
+  });
   body.querySelectorAll("[data-layer]").forEach(function(cb){
     cb.addEventListener("change",function(){
       state.layers[cb.getAttribute("data-layer")]=cb.checked;draw(null);
@@ -957,7 +1021,7 @@ function renderMain(info,data,ind){
       body.querySelector("#rangeTo").value=state.range.to;
       body.querySelectorAll("[data-preset]").forEach(function(b){
         b.classList.toggle("on",b===btn);});
-      draw(null);
+      rangeChanged();
     });
   });
   function dateChange(){
@@ -966,7 +1030,7 @@ function renderMain(info,data,ind){
     if(f>t){var tmp=f;f=t;t=tmp;}
     state.range.from=f;state.range.to=t;state.range.preset="custom";
     body.querySelectorAll("[data-preset]").forEach(function(b){b.classList.remove("on");});
-    draw(null);
+    rangeChanged();
   }
   body.querySelector("#rangeFrom").addEventListener("change",dateChange);
   body.querySelector("#rangeTo").addEventListener("change",dateChange);
@@ -1003,7 +1067,7 @@ function drawCandles(cv,bars){
     ctx.textAlign="right";ctx.fillText(fmtPx(t),padL-5,y+4); });
   var bw=Math.max(2,W/n*0.62),marked=0;
   bars.forEach(function(b,i){
-    var up=b.c>=b.o,col=up?cssVar("--green"):cssVar("--red");
+    var up=b.c>=b.o,col=up?cssVar("--up"):cssVar("--down");
     ctx.strokeStyle=col;ctx.fillStyle=col;
     ctx.beginPath();ctx.moveTo(X(i),Y(b.h));ctx.lineTo(X(i),Y(b.l));ctx.stroke();
     var y1=Y(Math.max(b.o,b.c)),y2=Y(Math.min(b.o,b.c));
@@ -1064,7 +1128,7 @@ function drawRadar(cv,panel){
     ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(p[0],p[1]);ctx.stroke();
     var lp=pt(i,1.22);
     ctx.textAlign=lp[0]<cx-8?"right":lp[0]>cx+8?"left":"center";
-    ctx.fillText(d.name,lp[0],lp[1]+4); });
+    ctx.fillText(d.name,lp[0],lp[1]+4);if(d.na)ctx.fillText("（缺）",lp[0],lp[1]+17); });
   var col=panel.color.indexOf("var(")===0
     ?cssVar(panel.color.slice(4,-1)):panel.color;
   ctx.beginPath();
@@ -1075,6 +1139,7 @@ function drawRadar(cv,panel){
   ctx.globalAlpha=.32;ctx.fillStyle=col;ctx.fill();ctx.globalAlpha=1;
   ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke();
   panel.dims.forEach(function(d,i){
+    if(d.na)return;
     var frac=d.max>0?Math.min(1,d.score/d.max):0,p=pt(i,frac);
     ctx.fillStyle=col;ctx.beginPath();ctx.arc(p[0],p[1],3,0,7);ctx.fill(); });
 }
@@ -1120,8 +1185,14 @@ function statCard(k,v,s,color){
   return '<div class="stat"><div class="k">'+esc(k)+'</div><div class="v"'+
     (color?' style="color:'+color+'"':"")+">"+esc(v)+'</div><div class="s">'+s+"</div></div>";
 }
-function renderSummary(info,data,ind,trend,panels){
-  var bars=data.bars,last=bars[bars.length-1],prev=bars[bars.length-2];
+/* 缺資料的維度合計幾分：這些分數是「不知道」不是「沒有訊號」，要跟總分一起看 */
+function naMax(p){ return p.dims.reduce(function(a,d){return a+(d.na?d.max:0);},0); }
+function naNote(p){ var m=naMax(p); return m?m+" 分的維度無資料":""; }
+function dimScore(d){ return (d.na?"—":d.score)+"/"+d.max; }
+/* 換天時卡片高度只增不減，主圖才不會在滑鼠底下跳動 */
+function holdHeight(el){ el.style.minHeight=el.offsetHeight+"px"; }
+function renderSummary(info,v){
+  var bars=v.bars,trend=v.trend,panels=v.panels,last=bars[bars.length-1],prev=bars[bars.length-2];
   var chg=prev?(last.c/prev.c-1)*100:0;
   var hi52=Math.max.apply(null,bars.slice(-252).map(function(b){return b.h;}));
   var lo52=Math.min.apply(null,bars.slice(-252).map(function(b){return b.l;}));
@@ -1129,26 +1200,29 @@ function renderSummary(info,data,ind,trend,panels){
   var name=NAMES[info.display]?" "+NAMES[info.display]:"";
   var html=statCard(info.display+name+" 收盤",fmtPx(last.c),
       esc(last.date)+"｜日漲跌 "+signed(chg,2)+"%",
-      chg>=0?"var(--red)":"var(--green)")+
+      chg>=0?"var(--up)":"var(--down)")+
     statCard("趨勢分（±100）",signed(trend.net,0),esc(trend.level)+
       "<br>均線 "+signed(trend.ma,0)+"｜MACD "+signed(trend.macd,0)+
       "｜斜率 "+signed(trend.slope,0)+"｜ADX "+signed(trend.adx,0),
-      trend.net>=20?"var(--green)":trend.net<=-20?"var(--red)":"var(--dim)");
+      trend.net>=20?"var(--up)":trend.net<=-20?"var(--down)":"var(--dim)");
   if(panels)panels.forEach(function(p){
-    html+=statCard(p.title+"分",p.score+" / "+p.cap,esc(p.level),p.color); });
+    html+=statCard(p.title+"分",p.score+" / "+p.cap,esc(p.level)+(naNote(p)?"<br>"+naNote(p):""),p.color); });
   else html+=statCard("逃頂／抄底","—","此標的僅趨勢軸（同 Cow 空間）","var(--dim)");
-  html+=statCard("RSI(14)／ATR", (ind.last.RSI_14==null?"—":Math.round(ind.last.RSI_14))+
-      "／"+(ind.last.ATR==null?"—":fmtPx(ind.last.ATR)),
+  html+=statCard("RSI(14)／ATR", (v.last.RSI_14==null?"—":Math.round(v.last.RSI_14))+
+      "／"+(v.last.ATR==null?"—":fmtPx(v.last.ATR)),
       "52 週位置 "+(pos52===null?"—":pos52+"%")+"（"+fmtPx(lo52)+" ~ "+fmtPx(hi52)+"）");
-  $("#summary").innerHTML=html;
+  $("#summary").innerHTML=html;holdHeight($("#summary"));
   if(panels){
+    var stale=panels.asOf&&panels.asOf!==last.date
+      ?'<p class="note">籌碼與估值用 '+esc(panels.asOf)+"（"+esc(last.date)+" 的還沒全部公布）</p>":"";
     $("#dims").innerHTML=panels.map(function(p){
       return '<section class="card"><h2>'+esc(p.title)+'維度明細 <span style="color:'+
         p.color+'">'+p.score+"/"+p.cap+" "+esc(p.level)+"</span></h2>"+
         p.dims.map(function(d){
-          return '<div class="dimrow"><span>'+esc(d.name)+"｜"+esc(d.label)+
-            '</span><span class="sc">'+d.score+"/"+d.max+"</span></div>"; }).join("")+
-        "</section>"; }).join("");
+          return '<div class="dimrow'+(d.na?" na":"")+'"><span>'+esc(d.name)+"｜"+esc(d.label)+
+            '</span><span class="sc">'+dimScore(d)+"</span></div>"; }).join("")+
+        stale+"</section>"; }).join("");
+    holdHeight($("#dims"));
   }else $("#dims").innerHTML="";
 }
 function scoreHistory(info,data){
@@ -1176,13 +1250,27 @@ function scoreHistory(info,data){
   }
   return {labels:labels,high:high,low:low,missing:missing};
 }
-function renderCharts(info,data,ind,panels){
+function renderCharts(info,data,ind){
   state.charts=[];
-  var bars=data.bars;
-  /* 1 主圖 */
-  renderMain(info,data,ind);
-  /* 2 週/月位置 */
-  (function(){
+  var n=data.bars.length,shown=null,panels=null;
+  /* 主圖以外的卡片都走這裡：第 i 根收盤後的狀態 */
+  function showDay(i,pinned){
+    if(shown!==i){
+      shown=i;
+      var v=dayView(info,data,i);panels=v.panels;
+      renderSummary(info,v);renderPos(v.bars,i===n-1);renderRadar(panels);
+    }
+    var bar=$("#daybar"),on=pinned||i!==n-1;
+    bar.className=(on?"on":"")+(pinned?" pin":"");
+    if(on)bar.querySelector(".t").innerHTML="正在看 <b>"+esc(data.bars[i].date)+"</b> 收盤後"+
+      (i===n-1?"（最新）":"（"+(n-1-i)+" 根前）")+
+      ' <span class="h">'+(pinned?"已固定，← → 換天":"點一下固定")+"</span>";
+  }
+  renderMain(info,data,ind,showDay);
+  showDay(n-1,false);
+  state.charts.push(function(){ if(panels)drawRadars(panels); });
+}
+function renderPos(bars,isLast){
     var body=bodyOf("c3");
     var html="";
     ["week","month"].forEach(function(mode){
@@ -1196,44 +1284,36 @@ function renderCharts(info,data,ind,panels){
         (t.pos!==null?'<span class="pin" style="left:calc('+Math.max(0,Math.min(100,t.pos))+'% - 2px)"></span>':"")+
         "</div>"+
         '<p class="note">'+(t.maShort!==null
-          ?"現價 "+fmtPx(t.price)+" 在 "+t.maShortN+t.unit+"均 "+fmtPx(t.maShort)+" "+
+          ?(isLast?"現價 ":"當日收盤 ")+fmtPx(t.price)+" 在 "+t.maShortN+t.unit+"均 "+fmtPx(t.maShort)+" "+
             (t.price>=t.maShort?"上方":"下方")+"（"+signed((t.price/t.maShort-1)*100)+"%）"
           :t.maShortN+t.unit+"均 —（"+t.unit+"線僅 "+t.n+" 根，資料不足）")+
         (t.maLong!==null?"｜"+t.maLongN+t.unit+"均 "+fmtPx(t.maLong):"")+
         (t.slope!==null?"｜"+t.maShortN+t.unit+"均斜率較 "+t.slopeLag+" "+t.unit+"前 "+
           signed(t.slope)+"%（"+(t.slope>=0?"上彎":"下彎")+"）":"")+"</p></div>";
     });
-    body.innerHTML=html+'<p class="note">黑線＝現價位置，白線＝短均位置。'+
+    body.innerHTML=html+'<p class="note">粗線＝'+(isLast?"現價":"當日收盤")+'位置，細白線＝短均位置。'+
       "大週期位置描述，未驗證、不進評分（同空間版）。</p>";
-  })();
-  /* 3 雷達 */
-  (function(){
+}
+function renderRadar(panels){
     var body=bodyOf("c7");
     if(!panels){emptyCard(body,"此標的無逃頂/抄底面板（僅趨勢軸），無多維分數可畫");return;}
     body.innerHTML='<div class="radarwrap">'+panels.map(function(p,i){
       return "<div><h3>"+esc(p.title)+' <span style="color:'+p.color+'">'+p.score+"/"+p.cap+
         '</span></h3><canvas class="chart" data-radar="'+i+'" role="img" aria-label="'+
         esc(p.title)+'雷達圖"></canvas><p>'+
-        p.dims.map(function(d){return esc(d.name)+" "+d.score+"/"+d.max;}).join("｜")+
+        p.dims.map(function(d){return esc(d.name)+" "+dimScore(d);}).join("｜")+
         "</p></div>"; }).join("")+"</div>"+
       '<p class="note">各維以該維滿分正規化（100%＝滿分）；形狀越外擴，該維訊號越強。'+
-      "分數與上方維度明細相同，僅換呈現方式。</p>";
-    panels.forEach(function(p,i){
-      var cv=body.querySelector('[data-radar="'+i+'"]');
-      state.charts.push(function(){drawRadar(cv,p);});
-      drawRadar(cv,p);
-    });
-  })();
+      "標「缺」的維度沒有資料，不是 0 分訊號。分數與上方維度明細相同，僅換呈現方式。</p>";
+    drawRadars(panels);
 }
-function latestChip(data,bars){
-  for(var i=bars.length-1;i>=0;i--){
-    var c=data.chipByDate[bars[i].date];
-    if(c&&(c.totalNet!=null||c.finChgPct!=null||c.valuation))return c;
-  }
-  return {totalNet:null,finChgPct:null,valuation:null};
+function drawRadars(panels){
+  panels.forEach(function(p,i){
+    var cv=document.querySelector('#c7 [data-radar="'+i+'"]');if(cv)drawRadar(cv,p); });
 }
+function releaseHeights(){ $("#summary").style.minHeight=$("#dims").style.minHeight=""; }
 function load(raw){
-  var info=classify(raw);
+  var info=classify(raw),seq=state.seq=(state.seq||0)+1; /* 連按多檔時只認最後一次查詢 */
   state.sym=info.display;
   $("#sym").value=info.display;
   document.querySelectorAll("#quick button").forEach(function(b){
@@ -1243,25 +1323,22 @@ function load(raw){
   var fetcher=info.kind==="tw"?fetchTw(info)
     :info.kind==="crypto"?fetchCrypto(info):fetchUs(info);
   fetcher.then(function(data){
-    var ind=indicators(data.bars);
-    var trend=trendScore(ind),panels=null;
-    if(info.kind==="tw"){
-      var chip=latestChip(data,data.bars);
-      panels=[twHigh(ind,chip),twLow(ind,chip)];
-    }else if(info.kind==="crypto"){
-      panels=cryptoPanels(ind,{funding8h:data.fundingNow,fng:data.fngNow});
-    }
-    renderSummary(info,data,ind,trend,panels);
-    renderCharts(info,data,ind,panels);
+    if(seq!==state.seq)return;
+    state.data=data;
+    releaseHeights();
+    renderCharts(info,data,indicators(data.bars));
     $("#grid").className="grid";
     var last=data.bars[data.bars.length-1];
     setStatus(info.display+(NAMES[info.display]?" "+NAMES[info.display]:"")+
       "｜日線 "+data.bars.length+" 根，最新 "+last.date+" 收盤 "+fmtPx(last.c)+
       "｜資料源："+data.source+"｜查詢時間 "+new Date().toLocaleString("zh-TW"));
   }).catch(function(e){
+    if(seq!==state.seq)return;
     $("#grid").className="grid";
     setStatus("查詢失敗："+(e&&e.message?e.message:e)+
       "（離線或資料源擋瀏覽器直抓時會這樣；圖表留空不編造）",true);
+    state.data=null;state.unpin=state.step=null;$("#daybar").className="";
+    releaseHeights();
     $("#summary").innerHTML="";$("#dims").innerHTML="";
     ["c1","c3","c7"].forEach(function(id){
       emptyCard(bodyOf(id),"資料抓不到，留空"); });
@@ -1273,16 +1350,23 @@ document.querySelectorAll("#quick button").forEach(function(b){
   b.addEventListener("click",function(){ load(b.textContent); }); });
 $("#form").addEventListener("submit",function(e){
   e.preventDefault();load($("#sym").value); });
+$("#dayreset").addEventListener("click",function(){ if(state.unpin)state.unpin(); });
+document.addEventListener("keydown",function(e){
+  if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName||""))return;
+  if(e.key==="Escape"&&state.unpin)state.unpin();
+  else if((e.key==="ArrowLeft"||e.key==="ArrowRight")&&state.step&&state.step(e.key==="ArrowLeft"?-1:1))e.preventDefault();
+});
 var resizeTimer=null;
 window.addEventListener("resize",function(){
   clearTimeout(resizeTimer);
   resizeTimer=setTimeout(function(){
+    releaseHeights();
     state.charts.forEach(function(fn){try{fn();}catch(e){}}); },180); });
 $("#foot").innerHTML="單檔版：把這個 .html 存到 PC，雙擊用瀏覽器開即可（需連網抓資料）。"+
   "圖表用內建 canvas 繪製、不依賴 CDN，離線也打得開頁面，只是抓不到資料的圖會留空標原因。<br>"+
   "評分對齊 Cow 空間（watcher.py 重現版）的門檻與權重；瀏覽器抓不到的維度（台股 TDCC 集保、"+
-  "加密 ETF/SOPR/MVRV/BTC.D/總經/OI 歷史、大盤融資維持率）以 0 分或留空處理並標示「簡化版」，"+
-  "故分數可能略低於空間版。週／月位置與全部圖表為顯示工具，未驗證、不進評分。"+
+  "加密 ETF/SOPR/MVRV/BTC.D/總經/OI 歷史、大盤融資維持率）沒有資料，總分不含這些維度，"+
+  "故分數可能略低於空間版；缺多少分標在分數下方。週／月位置與全部圖表為顯示工具，未驗證、不進評分。"+
   "資料源：台股 FinMind、加密 OKX＋alternative.me、美股 Yahoo chart（無 CORS，試公開代理）。";
 load("2408");
 </script>
