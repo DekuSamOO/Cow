@@ -1,4 +1,4 @@
-# Cow — 比特幣投資戰情室 v3.78
+# Cow — 比特幣投資戰情室 v3.79
 
 > **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
@@ -87,7 +87,7 @@ service/
   historical_data_manager.py TVL/穩定幣市值/資金費率歷史緩存（SQLite、指數退避重試；原根層級 data_manager.py，由 onchain.py 以 `data_manager` 名稱匯入）
   funding_history.py  BTC 永續資金費率歷史 CSV 增量快取，供 PiT 滾動分位所需的「過去 N 日年化資費」序列（core 維持零網路）
   metric_history.py   指標歷史序列（SOPR／F&G）供抄底子項 PiT 滾動分位使用（2026-08-25 立）
-  macro_events.py     總經事件行事曆（FOMC/CPI/PCE/非農）本地鏡像，與 Notion「BTC 總經事件」DB 同源；只用 stdlib 的零重依賴小模組
+  macro_events.py     總經事件行事曆（FOMC/CPI/PCE/非農）本地鏡像，與 Notion「BTC 總經事件」DB 同源；只用 stdlib 的零重依賴小模組；`build_macro_flags` 把 FRED 四指標轉成雷達旗標（缺值不給分）
   realtime.py         即時報價（Binance→Kraken→本地DB 三層備援）
                       含資金費率/OI（Binance→Bybit→OKX 三層），Header 偽裝與 SSL 繞過
                       各欄位追蹤 price_source / funding_rate_source / tvl_source
@@ -99,7 +99,7 @@ service/
   news_i18n.py        Gemini 批次中文化（標題＋小結＋情緒）+ db/news_i18n.json 持久化快取（翻過不重翻）
   bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取，純資料層
   market_snapshot.py  每日市場快照（OI U本位+幣本位加總、BTC.D、資金費率、價格落地 db/market_snapshot.json）；自建合約/情緒歷史供逃頂雷達算 OI 分位/BTC.D 趨勢，純資料層
-  etf_flow.py         美國現貨 BTC ETF 每日淨流量真實值（Farside read_html 解析）；抓得到更新 db/etf_flow.json，403 時回退快取（雲端讀 repo 內 db pattern），供逃頂「鏈上派發」維度；summary 含 stale_days（最新一筆距今天數，>4 天 Flex 顯示資料過舊警示）
+  etf_flow.py         美國現貨 BTC ETF 每日淨流量真實值（Farside read_html 解析）；抓得到更新 db/etf_flow.json，最新交易日沒出齊（有基金還是「-」）先不採用；403 時回退快取（雲端讀 repo 內 db pattern），供逃頂「鏈上派發」維度；summary 含 stale_days（最新一筆距今天數，>5 天 Flex 顯示資料過舊警示）
   ohlc_universal.py   通用 OHLC 資料層（watcher.py 與 scripts/universal_watch_poc.py 共用單一來源）：classify_symbol 自動判市場（純數字4-6碼／`.TW`／`.TWO`→台股／海外交易所後綴〔`.L`／`.HK`／`.T` 等，白名單 `_INTL_SUFFIXES`〕→海外股 `intl_stock`、代號原樣送 Yahoo／含USDT/USD→幣安幣對〔幣別須非空：單獨 `USD` 為美股、單獨 `USDT`／`-USD` 拋 ValueError，v3.75〕／其餘→美股〔class share `BRK.B`→`BRK-B`〕，BTC 各寫法標 is_btc=True）；fetch_ohlc 直連 Yahoo v8 chart JSON（不用 yfinance 套件，避公司 IP 429 + crumb/SSL），同端點吃幣對/美股/台股日線。台股 `.TW`（上市）查無資料自動改試 `.TWO`（上櫃 Yahoo 後綴）—— classify 無法離線預知上市/上櫃，故於 fetch 層解析；成功即 break（上市股不浪費第二次請求），全候選失敗才 `RuntimeError(... from last_err)` 保留原始錯誤（多候選時暫時性錯誤優先於 404 保留，免得「上市逾時＋上櫃 404」被判代號無效，v3.75）。`fetch_live_quote` 除 price/ts/prev_close 外新增回傳 `volume`（meta.regularMarketVolume，同一次請求內、零額外網路成本，供 watcher 即時成交量/週轉率顯示）。`fetch_quote_meta(yahoo_symbol)` 回**整份 meta**（名稱/交易所/幣別等 `fetch_live_quote` 四個鍵之外的欄位），供 `scripts/stock_profile.py` 取基本資料——原本該檔自己複製一份請求迴圈並跨模組 import 私名 `_session`/`_tw_candidates`/`_YF_CHART`（與稽核 W-7 同一個錯），候選清單/UA/`_RESOLVED` 語意的正本只能有一份；本函式刻意**不寫 `_RESOLVED`**（成功條件只是「拿得到 meta」，比其餘兩支寬鬆，用它釘選候選會讓後續請求先試一個只有殼的 symbol）。**效率（2026-07-04 稽核批2）**：`_RESOLVED` resolved symbol 快取——上櫃股解析成功一次後直打 `.TWO`，不再每 60s 刷新都先吃一發注定 404 的 `.TW`（暫時性失敗不清快取）；`_session` 改模組級 lazy 單例（連線重用，60s 輪詢不重做 TCP+TLS 握手，公司 SSL 攔截環境握手更貴）。`is_daily_bar_forming(last_bar_date, is_tw, now=, is_crypto=)` 判斷最後一根是否為「今日進行式」（供 watcher 日線顯示與量能口徑共用）：股票需「交易時段中 ＆ 最後一根＝今天」；`is_crypto=True` 走 **UTC 日界且不看時段**（幣對 24/7 無收盤，套美股時段會讓每天 17.5 小時把仍在累積的今日棒當成已結算）。`trading_session(meta)` 從 Yahoo meta 的 `exchangeTimezoneName`＋`currentTradingPeriod.regular` 轉出交易所當地時段（LSE 08:00–16:30），`is_daily_bar_forming`／`live_quote_freshness` 帶 `session=` 時改用它判盤中，不給則行為不變
   tw_chip.py          台股籌碼/估值資料層（供 watcher 台股逃頂/抄底評分，替代加密的 funding/OI/鏈上）：get_chip_bundle(symbol, date, lookback=7) → {margin, institutional, valuation, tdcc, as_of}，每源獨立 best-effort 抓不到回 None。**EOD 日期 walk-back**：TWSE 日檔為盤後 EOD 公布，呼叫端常傳「今日」但今日未收/連假（如端午）會整片 None → 往前找「最近已公布交易日」（最多 lookback 天，跳過週末/未公布日），且探針要求**三日檔（BWIBBU 估值＋MI_MARGN 融資＋T86 法人）皆已公布**才採用該 `as_of`（三檔公布時間不同步，僅探 BWIBBU 會把 as_of 鎖在融資未出的當日 → 融資整片 None），三日檔對齊同一 `as_of`、減少多源×多日撞 TWSE 限流（探針命中即預熱快取、採用日不重抓）。TWSE 官方「市場全量單日檔」每小時快取 + filter symbol —— MI_MARGN(融資融券，單回應即含前日/今日餘額算變化)／T86(三大法人買賣超)／BWIBBU_d(本益比PB，上市)；Accept-Encoding 避 br（T86 brotli 解碼問題）。**上櫃籌碼四維 TPEx fallback**：估值/融資/法人三日檔皆「上市 TWSE → 上市查無（上櫃股）轉打對應 TPEx 端點」，`_fetch_market_file` 加 `base` 參數（預設 _TWSE，cache key 含 base 避撞檔；TPEx 日期皆 `_tpex_date` 轉 yyyy/mm/dd）——估值 `_get_valuation_tpex`（TPEx peQryDate，欄序 PE=2/殖利率=5/PB=6、無收盤價故 close=None）、融資 `_get_margin_tpex`（TPEx margin/balance，欄序 2前資/6資餘額/10前券/14券餘額，TWSE/TPEx 共用 `_margin_dict`）、法人 `_get_institutional_tpex`（TPEx insti/dailyTrade，欄序 4外資/13投信/22自營合計/23三大法人合計，與 TWSE T86 的 4/10/11/18 不同故分開）。→ 上櫃股（6488/8069）籌碼四維（融資/法人/估值/大戶）全部可用、逃頂/抄底不再灰燈（6488 抄底 15→38），上市路徑不變。TDCC 集保大戶分布鏡像 tw_stock_climber 的 GET→POST CSRF 爬法（SYNCHRONIZER_TOKEN）、pd.read_html 解析、大戶≥1000張/中實戶/散戶≤50張分級，同週同檔記憶體快取不重抓（`_fetch_tdcc_week` 抓單週、`get_tdcc` 自最近週五往前最多 `max_back_weeks=4` 週逐週試到已公布為止，因 TDCC 公布有延遲、最新週五常查無；傳明確 date_str 時只查該週）。**鏡像概念但不 import tw_stock_climber**（Cow 自包含、雲端可跑）。新增 `get_shares_outstanding(symbol)`（週轉率用已發行股數）：TWSE OpenAPI `t187ap03_L`（上市），查無轉打 TPEx OpenAPI `mopsfin_t187ap03_O`（上櫃），全市場單日檔回應大（~1MB+）實測 20–45 秒故 timeout 60s、日快取 `_SHARES_TTL=86400`（股本變動極不頻繁），失敗退回舊快取而非清空。⚠️ **NOT VERIFIED**：本函式僅 `tests/test_tw_chip_shares.py` mock 測試過，公司網路環境本次未做真實網路呼叫驗證，正式環境首次使用建議觀察週轉率數字是否合理。`get_monthly_revenue(symbol)`：最新一期每月營收（上市 TWSE OpenAPI `t187ap05`，查無轉 TPEx；端點無 date 參數，**僅最新一期、無歷史**，只作描述性事實、不得餵進雷達評分），供 `scripts/stock_profile.py`。**大盤融資維持率（v3.61，watcher 僅顯示不計分）**：`get_market_margin_ratio(as_of)` → {as_of, ratio, prev, prev_date, pctile, n_hist, n_stock}；`compute_market_margin_ratio` ＝ Σ(上市全部證券〔含 ETF〕融資今日餘額張×1000×收盤) ÷ 融資金額×100，分子分母同範圍（融資金額本身含 ETF 融資，只算股票會低估約 9pp 且偏差逐年變）；`_twse_margin_all` 一次取 MI_MARGN ALL 的逐檔表＋「融資金額(仟元)」彙總、`_twse_close_map` 取 MI_INDEX ALLBUT0999 收盤（`_fetch_twse_tables` 共用每小時快取）。近一年百分位用種子檔 `db/tw_margin_ratio_seed.csv`（官方逐日同口徑 2016-01-04～2026-11-05，之後不再改）＋本機 `data/tw_margin_ratio_live.csv`（gitignore，每算出新的一天追加）最近 252 筆，不足 120 筆不給。已知偏差：停牌無收盤價者融資仍在分母、擔保品不進分子 → 往低偏（全期中位數 0.017%，最大 2024-08-22 −2.7pp）
   notification/       LINE/Telegram 推播模組（core 發送——**所有對外推播都過 `core._outbound_allowed()` 單一閘門**：本機預設擋下並印摘要、GitHub Actions 照送、明確 `DRY_RUN=0` 才允許本機真送（2026-09-04）、builders 組 Flex：每日決策面板/逃頂警報分級配色/🎯 今日行動行/ETF 過舊警示/40KB 大小防線、facade 對外介面）。**2026-08-26**：今日行動行、操作訊號翻轉警報、週報三處皆附上 `composite_note`（信心註記，見 core/action_ensemble），與 dashboard/終端機同步不漂移
@@ -195,13 +195,14 @@ tests/
   test_score_history_freshness.py score_history 的日期新鮮度與第 1 批首推日校正（2026-09-11 立）
   test_incomplete_last_day.py 殘缺的最後一根日線不得當成收完的日線（2026-09-11 立，實帳事故後）
   test_sop_status_freshness.py 主源那根收完日線是殘值時，`sop_status` 不得給門檻判定（2026-09-16 立）
-  test_prereg_fuse2.py        PREREG 事前保險絲第二條（非週期地板 vs 四季論外插分歧 > 30% → 亮；顯假值）
+  test_prereg_fuse2.py        PREREG 事前保險絲第二條（非週期地板 vs 四季論外插分歧 > 30% → 亮；缺錨會影響結論時無法判定、視同亮；顯假值）
   test_defense_channel.py     防守警報 LINE 重複策略：狀態機／三連響／fallback（不實際發送）
   test_defense_config_check.py 防守三處同步哨兵：指紋純函數與 schema 驗證（不實際發送、不讀 secret）
   test_defense_flex.py        防守警報 LINE Flex 守門（2026-11-13）：由 DEFENSE_LADDER 動態組裝、階標記隨現價、版面合法
   test_defense_ladder.py      防守推移表守門（2026-07-04 C-1）：強平價與逆合約公式自洽、警報門檻 >= 第 1 階、階梯單調遞減
   test_text_card_flex.py      通用「文字行 → Flex 卡片」守門（2026-11-20 哨兵純文字推播全面改 Flex；顯假值）
-  test_etf_flow.py            service/etf_flow._summarize：佔位 0.0 不打斷連續流出/流入 streak
+  test_etf_flow.py            service/etf_flow._summarize：佔位 0.0 不打斷連續流出/流入 streak；最新日沒出齊不採用
+  test_macro_flags.py         build_macro_flags：FRED 缺值不給分並標示缺項，真值計分不變
   test_macro_events.py        service/macro_events.get_next_macro_event 單元測試
   test_momentum.py            core/momentum.time_series_momentum 單元測試
   test_atr_risk.py            BTC_WATCH._atr_risk_rows re-export 煙霧測試（完整行為見 tests/core/test_risk.py）
@@ -518,6 +519,12 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.79 (2026-12-25)
+
+- **fix(etf)**: 最新一個交易日還有基金沒公布（Farside 顯示「-」）就先不採用，並清掉快取裡的半成品；資料過舊警示由 >4 天改 >5 天。舊版每天 09:00 會把沒出齊的總額當定案推上雲端（12-21：+9.7，定案 −216.6）。代價：雲端的 ETF 流向固定停在前一個出齊的交易日
+- **fix(macro)**: FRED 抓不到時總經旗標改當「不知道」，不再把缺值當成「新增就業 0」而讓抄底分數固定多 3 分；雷達的總經欄標示缺哪幾項。旗標判斷抽成 `service/macro_events.build_macro_flags`，dashboard 與 LINE 日報共用
+- **fix(floors)**: PREREG 保險絲②缺錨時，先確認缺的錨不管是多少都不會改變結論才判定，否則顯示「無法判定 → 視同亮：防守一律不注資」（日報橘字、防守卡紅字）；文案印有效錨數（n/5）與缺項。30% 門檻與群組讀法不變
 
 ### v3.78 (2026-12-23)
 **圖表版 `docs/cow-charts.html`：滑到哪天整頁就顯示那天，並修正缺資料被當 0 分、漲跌顏色相反。**

@@ -45,6 +45,7 @@ from core.relative_low import (compute_relative_low, LOW_LEVEL_STRONG, LOW_LEVEL
 from core.trend_direction import compute_trend_direction
 from service.bottom_metrics import get_latest_bottom_metrics, fetch_hashrate_history_ths
 from service.etf_flow import get_etf_flow_summary
+from service.macro_events import build_macro_flags
 from service.market_snapshot import get_oi_stats, get_btcd_trend
 from service.macro_data import (
     fetch_us_cpi_yoy, fetch_us_pce_yoy, fetch_nfp, fetch_unrate, get_next_macro_event,
@@ -172,25 +173,7 @@ def _gather_radar_externals(cache_key: str) -> dict:
     try:
         cpi = fetch_us_cpi_yoy(); pce = fetch_us_pce_yoy()
         nfp = fetch_nfp(); unrate = fetch_unrate()
-        nfp_k = nfp.get("change_k") or 0
-        unrate_pp = unrate.get("change_pp") or 0
-        jobs_strong = (nfp_k > 150) or (unrate_pp < 0)
-        jobs_weak   = (nfp_k < 50) or (unrate_pp > 0)   # 新增就業疲弱或失業上升 = 降息傾向
-        cpi_trend = cpi.get("trend") or ""; pce_trend = pce.get("trend") or ""
-        nxt = get_next_macro_event()
-        out["macro"] = {
-            # 逃頂側（過熱 = 逆風）
-            "cpi_hot": "升溫" in cpi_trend,
-            "pce_hot": "升溫" in pce_trend,
-            "jobs_strong": bool(jobs_strong),
-            # 抄底側（降溫 = 順風）
-            "cpi_cool": "降溫" in cpi_trend,
-            "pce_cool": "降溫" in pce_trend,
-            "jobs_weak": bool(jobs_weak),
-            # 共用
-            "event_within_days": nxt.get("days"),   # db/macro_events.json（Notion 同源）
-            "next_event_type": nxt.get("type"),
-        }
+        out["macro"] = build_macro_flags(cpi, pce, nfp, unrate, get_next_macro_event())
     except Exception:
         pass
     return out

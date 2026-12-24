@@ -394,6 +394,7 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
     from service.bottom_metrics import get_latest_bottom_metrics
     from service.market_snapshot import get_btcd_trend, get_snapshot_staleness_days
     from service.etf_flow import get_etf_flow_summary
+    from service.macro_events import build_macro_flags
     from service.macro_data import (get_next_macro_event, fetch_us_cpi_yoy,
                                     fetch_us_pce_yoy, fetch_nfp, fetch_unrate)
 
@@ -418,15 +419,7 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
     try:
         cpi = fetch_us_cpi_yoy(); pce = fetch_us_pce_yoy()
         nfp = fetch_nfp(); unr = fetch_unrate(); nxt = get_next_macro_event()
-        nfp_k = nfp.get("change_k") or 0; unr_pp = unr.get("change_pp") or 0
-        ct = cpi.get("trend") or ""; pt = pce.get("trend") or ""
-        macro = {
-            "cpi_hot": "升溫" in ct, "pce_hot": "升溫" in pt,
-            "jobs_strong": (nfp_k > 150) or (unr_pp < 0),
-            "cpi_cool": "降溫" in ct, "pce_cool": "降溫" in pt,
-            "jobs_weak": (nfp_k < 50) or (unr_pp > 0),
-            "event_within_days": nxt.get("days"),
-        }
+        macro = build_macro_flags(cpi, pce, nfp, unr, nxt)
     except Exception:
         pass
 
@@ -494,7 +487,7 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
            if comp else {}),
         # 健康檢查：本機 OI 快照距今天數（>2 天時卡片顯示警告，揪出靜默失敗的排程）
         "snapshot_stale_days": snapshot_stale,
-        # ETF 快取最新一筆距今天數（>4 天時卡片提示資料過舊，週末 1-3 天屬正常）
+        # ETF 快取最新一筆距今天數（>5 天時卡片提示資料過舊，週末 1-3 天屬正常）
         "etf_stale_days": (etf or {}).get("stale_days"),
     }
 

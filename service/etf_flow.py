@@ -41,6 +41,8 @@ _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
 _URL_ALL = "https://farside.co.uk/bitcoin-etf-flow-all-data/"
 _URL_RECENT = "https://farside.co.uk/btc/"
 _CACHE_MAX_AGE_H = 12
+# 「還在公布的基金」＝同一張表往前最近幾個有數字的交易日內出現過數字（未上市、已下市的欄不列入檢查）
+_ACTIVE_LOOKBACK_ROWS = 5
 
 
 def _load() -> dict:
@@ -76,14 +78,22 @@ def _parse_flow_value(x) -> float:
         return None
 
 
-def _parse_html_to_daily(html: str) -> dict:
-    """從 Farside HTML 解析 {date_str(YYYY-MM-DD): total_flow_musd}。"""
+def _parse_html_to_daily(html: str) -> tuple:
+    """從 Farside HTML 解析，回傳 ({date_str: total_flow_musd}, 還沒出齊的日期 set)。
+
+    Farside 收盤後逐檔填數字、Total 同步加總，還沒公布的基金顯示「-」。IBIT／FBTC 常最晚出，
+    早上抓到的 Total 會連正負都相反（2026-12-21：+9.7 → 定案 −216.6），所以沒出齊的日子不採用。
+    只檢查「最新一個有數字的交易日」：之後已有新數字的日子，就算缺一兩檔小基金也採用
+    （2026-12-14～16 有一檔連缺三天，總額只差 4.2；逐日都要求出齊會落後三天）。
+    """
     tables = pd.read_html(io.StringIO(html))
-    out = {}
+    out, pending = {}, set()
     for t in tables:
         cols = [str(c) for c in t.columns]
         if "Date" not in cols or "Total" not in cols or len(t) < 5:
             continue
+        funds = [c for c in t.columns if str(c) not in ("Date", "Total")]
+        rows = []   # [(日期, Total, 有公布數字的基金)]
         for _, row in t.iterrows():
             d_raw = str(row["Date"]).strip()
             if d_raw.lower() in ("total", "nan", ""):
@@ -92,7 +102,17 @@ def _parse_html_to_daily(html: str) -> dict:
                 d = datetime.strptime(d_raw, "%d %b %Y").strftime("%Y-%m-%d")
             except ValueError:
                 continue
-            val = _parse_flow_value(row["Total"])
+            rows.append((d, _parse_flow_value(row["Total"]),
+                         {c for c in funds if _parse_flow_value(row[c]) is not None}))
+        reported = [r for r in rows if r[2]]   # 全空＝假日或還沒開始公布
+        last_date, _, last_funds = reported[-1] if reported else ("", None, set())
+        active = set().union(*(r[2] for r in reported[-1 - _ACTIVE_LOOKBACK_ROWS:-1]))
+        if active - last_funds:
+            pending.add(last_date)
+        pending.update(d for d, _, has_num in rows if not has_num and d > last_date)
+        for d, val, _ in rows:
+            if d in pending:
+                continue
             # 跳過佔位 0.0：Farside 對「最新未定案日」常回 0（實測 06-30 夾在一串流出中為 0.0）。
             # 交易日淨流量恰為 0.0 極罕見，且 0 流量本就無方向訊號 → 不寫入快取、不打斷 streak，
             # 待該日真實值出來再由後續 fetch merge 覆蓋補上。
@@ -102,7 +122,7 @@ def _parse_html_to_daily(html: str) -> dict:
             break
     if not out:
         raise ValueError("Farside 表格解析無有效資料")
-    return out
+    return out, pending
 
 
 def fetch_etf_flow(force: bool = False) -> dict:
@@ -120,11 +140,14 @@ def fetch_etf_flow(force: bool = False) -> dict:
     for url in (_URL_ALL, _URL_RECENT):
         try:
             r = safe_get(url, headers=_UA, timeout=25, verify=SSL_VERIFY)
-            data = _parse_html_to_daily(r.text)
+            data, pending = _parse_html_to_daily(r.text)
             merged = dict(cache.get("data") or {})
             merged.update(data)   # 新資料覆蓋舊，保留歷史
+            for d in pending:     # 還沒出齊的日子：連快取裡先前存到的半成品一起清掉
+                merged.pop(d, None)
             _save({"_ts": time.time(), "data": merged})
-            logger.info(f"[etf_flow] 更新成功（{url}）：{len(data)} 筆，累計 {len(merged)} 筆")
+            logger.info(f"[etf_flow] 更新成功（{url}）：{len(data)} 筆，累計 {len(merged)} 筆"
+                        + (f"；未出齊先不採用：{'、'.join(sorted(pending))}" if pending else ""))
             return merged
         except Exception as e:
             logger.warning(f"[etf_flow] 抓取失敗（{url}）：{type(e).__name__}: {e}")
@@ -152,7 +175,7 @@ def _summarize(data: dict) -> dict:
     vals  = [v for _, v in items]
     out["latest"] = vals[-1]
     out["latest_date"] = out["asof"] = dates[-1]
-    # 最新一筆距今天數（ETF 僅交易日更新：週末 1-3 天屬正常，>4 天代表來源久未更新）
+    # 最新一筆距今天數（ETF 僅交易日更新：週末 1-3 天屬正常，>5 天代表來源久未更新）
     try:
         out["stale_days"] = (datetime.now(timezone.utc).date()
                              - datetime.strptime(dates[-1], "%Y-%m-%d").date()).days

@@ -24,6 +24,36 @@ logger = logging.getLogger(__name__)
 _MACRO_EVENTS_PATH = os.path.join(os.path.dirname(__file__), "..", "db", "macro_events.json")
 
 
+def build_macro_flags(cpi, pce, nfp, unrate, event=None) -> dict:
+    """四個 FRED 指標 → 逃頂／抄底雷達共用的總經旗標（dashboard 與 LINE 日報同一份，勿各自重算）。
+
+    抓不到（is_fallback 靜態備援或變動值 None）一律當「不知道」：不給分，並列進 missing 讓畫面標示。
+    舊版寫 `change_k or 0`，缺值變成「新增就業 0」→ 就業疲弱恆成立、抄底分數固定多 3 分。
+    """
+    def _val(d, key):
+        d = d or {}
+        return None if d.get("is_fallback") else d.get(key)
+
+    cpi_t, pce_t = _val(cpi, "trend"), _val(pce, "trend")
+    nfp_k, unr_pp = _val(nfp, "change_k"), _val(unrate, "change_pp")
+    event = event or {}
+    return {
+        # 逃頂側（過熱 = 逆風）
+        "cpi_hot": "升溫" in (cpi_t or ""),
+        "pce_hot": "升溫" in (pce_t or ""),
+        "jobs_strong": (nfp_k is not None and nfp_k > 150) or (unr_pp is not None and unr_pp < 0),
+        # 抄底側（降溫 = 順風）；新增就業疲弱或失業上升 = 降息傾向
+        "cpi_cool": "降溫" in (cpi_t or ""),
+        "pce_cool": "降溫" in (pce_t or ""),
+        "jobs_weak": (nfp_k is not None and nfp_k < 50) or (unr_pp is not None and unr_pp > 0),
+        # 共用
+        "missing": [n for n, v in (("CPI", cpi_t), ("PCE", pce_t), ("非農", nfp_k), ("失業率", unr_pp))
+                    if v is None],
+        "event_within_days": event.get("days"),
+        "next_event_type": event.get("type"),
+    }
+
+
 def get_next_macro_event(now=None) -> dict:
     """
     讀 db/macro_events.json，回傳最近的「未來（含當日）」重大總經事件：

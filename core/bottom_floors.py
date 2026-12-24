@@ -59,26 +59,48 @@ def _weighted_median(pairs):
 #   分歧＝|非週期 − 四季論| ÷ min(非週期, 四季論)＝兩種分母取較大的分歧（較容易亮＝偏「不防守」，與 PREREG 同向）。
 FUSE2_KEYS = ("miner_elec", "miner_implied", "realized", "balanced", "cvdd")
 FUSE2_THRESHOLD = 0.30
+# 無法判定時的行動（2026-12-25 使用者拍板）：與 PREREG「錯得最便宜的方向」同向
+_FUSE2_UNKNOWN_ACTION = " → 🟠 視同亮：防守一律不注資"
+_FUSE2_LABELS = {"miner_elec": "礦工電費", "miner_implied": "礦工隱含底",
+                 "realized": "Realized", "balanced": "Balanced", "cvdd": "CVDD"}
 
 
 def prereg_fuse2(estimates, season_mid):
-    """回傳 {'non_cycle', 'season', 'divergence', 'lit', 'n'}；四季論或非週期錨缺值 → None（不判定，不當沒亮）。"""
+    """回傳 {'non_cycle', 'season', 'divergence', 'lit', 'n', 'missing'}；四季論缺值或五錨全缺 → None。
+
+    五錨缺幾項時，把缺的分別當成極低與極高各算一次：兩次結論相同，代表缺的那幾項不管是多少都不會
+    翻案，照常判定；不同 → lit=None（無法判定，不當沒亮）。門檻與群組讀法不變，不新增參數。"""
     if not season_mid or season_mid <= 0:
         return None
-    pairs = [(e["value"], e["reliability"]) for e in (estimates or []) if e.get("key") in FUSE2_KEYS]
+    have = {e["key"]: (e["value"], e["reliability"]) for e in (estimates or []) if e.get("key") in FUSE2_KEYS}
+    pairs = list(have.values())
     nc = _weighted_median(pairs)
     if not nc:
         return None
-    div = abs(nc - season_mid) / min(nc, season_mid)
-    return {"non_cycle": float(nc), "season": float(season_mid), "divergence": div,
-            "lit": div > FUSE2_THRESHOLD, "n": len(pairs)}
+
+    def _divergence(v):
+        return abs(v - season_mid) / min(v, season_mid)
+
+    def _side(v):   # 0＝沒亮；±1＝亮，且在四季論的上／下方
+        return 0 if _divergence(v) <= FUSE2_THRESHOLD else (1 if v > season_mid else -1)
+
+    missing = [k for k in FUSE2_KEYS if k not in have]
+    low, high = (_side(_weighted_median(pairs + [(v, _RELIABILITY.get(k, 50)) for k in missing]))
+                 for v in (season_mid * 1e-6, season_mid * 1e6))
+    return {"non_cycle": float(nc), "season": float(season_mid), "divergence": _divergence(nc),
+            "lit": (low != 0) if low == high else None, "n": len(pairs), "missing": missing}
 
 
 def fuse2_text(f2):
     """保險絲②一行文案（日報熊底卡與防守決策卡共用）；f2 為 None＝無法判定，不得靜默。"""
     if not f2:
-        return "PREREG 保險絲②：無法判定（四季論或非週期錨缺值）"
-    return (f"PREREG 保險絲②：非週期地板 ${f2['non_cycle']:,.0f} vs 四季論 ${f2['season']:,.0f}，"
+        return "PREREG 保險絲②：無法判定（四季論或非週期錨缺值）" + _FUSE2_UNKNOWN_ACTION
+    missing = f2.get("missing") or []
+    anchors = (f"（{len(FUSE2_KEYS) - len(missing)}/{len(FUSE2_KEYS)} 錨，"
+               f"缺 {'、'.join(_FUSE2_LABELS[k] for k in missing)}）" if missing else "")
+    if f2["lit"] is None:
+        return f"PREREG 保險絲②：無法判定{anchors}，缺的錨會影響結果" + _FUSE2_UNKNOWN_ACTION
+    return (f"PREREG 保險絲②：非週期地板 ${f2['non_cycle']:,.0f}{anchors} vs 四季論 ${f2['season']:,.0f}，"
             f"分歧 {f2['divergence'] * 100:.0f}%（>30% 亮）→ "
             + ("🔴 亮：防守一律不注資" if f2["lit"] else "未亮"))
 

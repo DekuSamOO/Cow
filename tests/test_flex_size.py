@@ -96,6 +96,33 @@ def test_etf_stale_warning_rendered():
     s = _minimal_summary()
     s["etf_stale_days"] = 7
     assert "ETF 流量資料為 7 天前" in json.dumps(build_flex_message(s), ensure_ascii=False)
-    # 週末空窗（<=4 天）不顯示
-    s["etf_stale_days"] = 3
+    # 連假後第二天、最新交易日還沒出齊（<=5 天）屬正常，不顯示
+    s["etf_stale_days"] = 5
     assert "ETF 流量資料" not in json.dumps(build_flex_message(s), ensure_ascii=False)
+
+
+def test_fuse2_line_color_undetermined_is_not_grey():
+    """保險絲②「無法判定」用橘色，不可和「未亮」同為灰字（事發當下會被讀成沒亮）。"""
+    def color(lit):
+        f2 = {"non_cycle": 20_000.0, "season": 10_000.0, "divergence": 1.0, "lit": lit, "n": 3,
+              "missing": ["realized", "cvdd"]}
+        s = _minimal_summary()
+        s["bottom_eval"] = {**(s.get("bottom_eval") or {}), "final_low": 20_000.0,
+                            "estimates": [{"key": "realized", "label": "Realized", "value": 20_000.0,
+                                           "kind": "anchor", "note": "", "reliability": 50}],
+                            "prereg_fuse2": f2}
+        found = []
+
+        def walk(x):
+            if isinstance(x, dict):
+                if "保險絲②" in str(x.get("text", "")):
+                    found.append(x["color"])
+                for v in x.values():
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+        walk(build_flex_message(s))
+        assert len(found) == 1
+        return found[0]
+    assert len({color(True), color(False), color(None)}) == 3

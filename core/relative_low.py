@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from core.divergence import detect_bottom_divergence_combo
-from core.relative_high import annualize_funding
+from core.relative_high import annualize_funding, macro_missing_text
 from core.pit_ladder import pit_percentile, percentile_score, percentile_label
 
 
@@ -433,7 +433,7 @@ def _score_macro_low(macro) -> dict:
     return {
         "value": "｜".join(bits) if bits else "中性",
         "score": h_s + e_s, "max": WEIGHTS_LOW["macro"],
-        "label": ("總經 🟢 " + "、".join(bits)) if bits else "總經 ⚪ 中性",
+        "label": (("總經 🟢 " + "、".join(bits)) if bits else "總經 ⚪ 中性") + macro_missing_text(macro),
         "note": "事件臨近=規則式(不可擬合)；通膨/就業 dovish=待 FRED 回補驗證",
         "sub": {"dovish_score": h_s, "event_score": e_s, "event_within_days": ev},
     }

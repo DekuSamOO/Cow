@@ -723,7 +723,9 @@ def _build_bottom_eval_box(s):
         from core.bottom_floors import fuse2_text
         f2 = be.get("prereg_fuse2")   # 缺值也印一行「無法判定」，不靜默（finance-calc-reviewer 2026-12-01）
         header.append({"type": "text", "text": fuse2_text(f2),
-                       "color": "#C0392B" if (f2 and f2["lit"]) else "#888888",
+                       # 紅＝亮、灰＝未亮、橘＝無法判定（不可看起來像沒亮）
+                       "color": ("#E67E22" if (not f2 or f2["lit"] is None)
+                                 else "#C0392B" if f2["lit"] else "#888888"),
                        "size": "xxs", "margin": "xs", "wrap": True})
 
         # ── P-2（2026-09-02 拍板 B 案）：observe 時標注四季論處於觀察期 ──────
@@ -883,7 +885,8 @@ def build_flex_message(s):
             "color": "#E74C3C", "size": "xs", "wrap": True, "margin": "sm",
         })
     etf_stale = s.get("etf_stale_days")
-    if etf_stale is not None and etf_stale > 4:
+    # 最新交易日沒出齊時不採用（etf_flow），遇到連假後第二天會差到 5 天，屬正常
+    if etf_stale is not None and etf_stale > 5:
         body_contents.append({
             "type": "text", "text": f"⚠️ ETF 流量資料為 {etf_stale} 天前（本機跑 collector 可刷新）",
             "color": "#E67E22", "size": "xs", "wrap": True, "margin": "sm",

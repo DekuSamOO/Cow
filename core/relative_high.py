@@ -302,6 +302,12 @@ def _score_sentiment(fng, btc_d_trend) -> dict:
     }
 
 
+def macro_missing_text(macro) -> str:
+    """雷達總經維度的缺資料標示；沒缺（或呼叫端沒提供 missing）回空字串。"""
+    miss = (macro or {}).get("missing")
+    return f"（缺 {'、'.join(miss)}，未計分）" if miss else ""
+
+
 def _score_macro(macro) -> dict:
     """
     總經逆風（max 10）= 通膨/就業 hawkish(7) + 事件臨近(3)。
@@ -333,7 +339,7 @@ def _score_macro(macro) -> dict:
     return {
         "value": "｜".join(bits) if bits else "中性",
         "score": h_s + e_s, "max": WEIGHTS["macro"],
-        "label": ("總經 🟠 " + "、".join(bits)) if bits else "總經 ⚪ 中性",
+        "label": (("總經 🟠 " + "、".join(bits)) if bits else "總經 ⚪ 中性") + macro_missing_text(macro),
         "note": "通膨/就業 hawkish + 事件臨近（Notion 行事曆）",
         "sub": {"hawkish_score": h_s, "event_score": e_s,
                 "event_within_days": ev},

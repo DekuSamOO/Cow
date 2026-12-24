@@ -194,7 +194,7 @@ def _fuse2_line_live() -> str:
         be = (get_decision_data() or {}).get("bottom_eval") or {}
         return fuse2_text(be.get("prereg_fuse2"))
     except Exception as e:  # noqa: BLE001
-        return f"PREREG 保險絲②：無法判定（取數失敗 {type(e).__name__}）"
+        return f"PREREG 保險絲②：無法判定（取數失敗 {type(e).__name__}）→ 🟠 視同亮：防守一律不注資"
 
 
 def main() -> None:
