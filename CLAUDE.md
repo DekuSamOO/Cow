@@ -31,7 +31,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 
 | workflow | 觸發 | 備註 |
 |---|---|---|
-| `daily_line_notify.yml`（戰情） | `0 */6 * * *`＝00/06/12/18 時 | 已無 GitHub cron；時段不可落在 08:00～09:00（日線 08:00 收、collector 09:00 才 push） |
+| `daily_line_notify.yml`（戰情） | `30 9,13,18 * * *`＝09:30／13:30／18:30（2026-12-15 起，LINE 月額度） | 已無 GitHub cron；時段不可落在 08:00～09:00（日線 08:00 收、collector 09:00 才 push） |
 | `price_alert.yml` | 每小時第 47 分 | GitHub cron 第 17 分保留備援 |
 
 - token：fine-grained、只限 Cow、Actions 讀寫，**2027-12-02 到期**（到期 dispatch 回 401、哨兵全停）。Notion_auto 用另一把。
