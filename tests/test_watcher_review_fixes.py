@@ -533,3 +533,24 @@ def test_fetch_ohlc_keeps_transient_cause_across_tw_candidates(monkeypatch, tw_e
     with pytest.raises(RuntimeError) as ei:
         ou.fetch_ohlc("2330.TW")
     assert _is_transient_fetch_error(ei.value) is transient
+
+
+# ── 台股抄底雷達撤下（2026-12-25）：不顯示、不進合成行動 ─────────────────────
+def test_tw_low_radar_not_shown_and_not_in_action(monkeypatch):
+    """籌碼給到舊抄底接近滿分（融資暴減、法人大買、PE/PB 極低）、趨勢給多頭：
+    舊版會因抄底 ≥54 出「回踩加倉 70–100%」；撤下後只看趨勢×逃頂。"""
+    m = UniversalMonitor(dict(_INFO_TW))
+    m._chip = {"valuation": {"pe": 8, "pb": 0.9}, "margin": {"fin_chg_pct": -6.0},
+               "institutional": {"total_net": 300_000_000}, "tdcc": None, "as_of": "2026-12-24"}
+    monkeypatch.setattr(watcher, "compute_trend_score", lambda *a, **k: (
+        35, {k2: {"score": 0, "max": 25, "label": "", "value": ""} for k2 in
+             ("ma_structure", "macd", "slope", "adx")}))
+    df = _ohlcv()
+    df["RSI_14"] = 18.0
+    from core.relative_low_tw import compute_relative_low_tw
+    assert compute_relative_low_tw(df.iloc[-1], df, chip=m._chip)[0] >= 54    # 情境真的會觸發舊錯
+    text = chr(10).join(_render(m, df, monkeypatch, {"price": 100.0, "ts": time.time()}))
+    assert "逃頂訊號" in text or "逃頂  " in text
+    assert "抄底  " not in text and "抄底訊號" not in text
+    assert "回踩加倉" not in text and "順勢持有" in text
+    assert "抄底分數已撤下" in text

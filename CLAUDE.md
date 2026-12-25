@@ -154,7 +154,7 @@ repo 測試抓不到這類壞法——消費者不在 repo 裡。
 **沒有任何測試會因為兩邊不一致而轉紅。**
 
 **規則**：改 `WEIGHTS`／`WEIGHTS_*_TW`、任何子項門檻、`*_meta` 分級階梯、背離參數時，同一個改動內
-grep `docs/cow-charts.html` 對應函式（`twHigh`／`twLow`／`cryptoPanels`／`panelMeta`／`trendScore`／`detectDiv`）一起改，
+grep `docs/cow-charts.html` 對應函式（`twHigh`／`cryptoPanels`／`panelMeta`／`trendScore`／`detectDiv`）一起改，
 再用瀏覽器開一次看分數有變。
 
 **已知且刻意保留的差異**（README v3.77 有完整說明）：瀏覽器抓不到的維度記 0 分；抄底側資費／RSI／恐懼貪婪

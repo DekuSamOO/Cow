@@ -4,7 +4,7 @@ core/relative_low_tw.py  ·  v0.4（2026-07-02 疊加新維回測拍板 + 反指
 替換為台股對應（融資融券/三大法人/PE-PB）。
 
 四維（總分 100）：
-  槓桿清洗 40（融資大減＝散戶斷頭）      ← ✅ 校準最強維（swing 真底vs假底 AUC 0.564）；v0.4 提權 30→40
+  槓桿清洗 40（融資大減＝散戶斷頭）      ← 舊校準 AUC 0.564，2026-08-26 重驗 0.490 不成立（見下）；v0.4 提權 30→40
   技術回穩 30（底背離 + RSI 超賣）       ← 複用 core/divergence（與加密同源、已驗證）；v0.4 提權 25→30
   法人吸籌 20（三大法人買超）           ← 〔弱〕swing AUC 0.542
   估值深跌 10（PE/PB 絕對值低）         ← 〔雜訊〕swing AUC 0.45（台股便宜≠反彈，價值陷阱）→ 大降權
@@ -45,7 +45,11 @@ PE/PB 用絕對值（與逃頂一致）。〔弱/雜訊〕維度＝已回測 AUC
 會把大量「一般回檔」標成真底，樣本被稀釋後任何維度都容易看起來有訊號。
 **舊數字不是算錯，是問錯問題。**
 
-處置：**維持顯示、但不得作為判斷依據**（比照 `relative_high_us` 2026-07-04 的處理）。
+處置（2026-12-25 使用者拍板）：**撤下所有顯示，也不再餵進三軸合成行動**（watcher、stock_profile、
+`docs/cow-charts.html`）。先前「維持顯示、不得作為判斷依據」沒擋住：watcher 仍把總分傳進
+`compute_composite_action`，過門檻就會出「回踩加倉」「小倉左側佈局」。
+本檔只留給回測／稽核腳本重算（`scripts/tw_position_calib.py`、`tests/tw_low_dim_audit.py` 等），
+`_score_technical_low` 另被 `relative_low_us` 複用，故不刪檔。
 不重配權重——四維都沒訊號，沒有任何一維可以接收釋出的配額。
 重啟條件：找到在波動標準化標記下單維 AUC >= 0.55 的新維度，且 train/holdout 都過。
 """
@@ -65,17 +69,17 @@ UNFITTED_DIMS_LOW_TW = ()
 
 
 def _score_leverage_low(margin) -> dict:
-    """槓桿清洗（max 30，校準最強維）= 融資餘額大減（散戶斷頭認賠＝底部訊號）。"""
+    """槓桿清洗（max 30）= 融資餘額大減（散戶斷頭認賠）。重驗 AUC 0.490，無訊號。"""
     if not margin or margin.get("fin_chg_pct") is None:
         return {"score": 0, "max": 30, "label": "融資 ⚪ 無資料",
-                "note": "融資大減＝散戶斷頭清洗（抄底最強維 AUC 0.564）", "sub": {}}
+                "note": "融資大減＝散戶斷頭清洗（重驗 AUC 0.490，無訊號）", "sub": {}}
     chg = margin["fin_chg_pct"]
     if chg <= -5: s, l = 30, f"融資 🟢 暴減 {chg:+.1f}%（斷頭清洗）"
     elif chg <= -3: s, l = 21, f"融資 🟢 大減 {chg:+.1f}%"
     elif chg <= -1: s, l = 10, f"融資 🟡 減 {chg:+.1f}%"
     else: s, l = 0, f"融資 ⚪ {chg:+.1f}%（未清洗）"
     return {"score": s, "max": 30, "label": l,
-            "note": "融資餘額日變化（散戶槓桿清洗，swing 真底vs假底 AUC 0.564）",
+            "note": "融資餘額日變化（散戶槓桿清洗；重驗 AUC 0.490，無訊號）",
             "sub": {"fin_chg_pct": chg}}
 
 
@@ -160,4 +164,4 @@ def compute_relative_low_tw(row, df=None, *, chip=None,
 
 
 def relative_low_tw_meta(score: int) -> Tuple[str, str, str]:
-    return low_meta_ladder(score, "槓桿清洗＋技術回穩俱佳，分批進場（配合趨勢確認）")
+    return low_meta_ladder(score, "研究用分數，已撤下，不得作為進場依據")

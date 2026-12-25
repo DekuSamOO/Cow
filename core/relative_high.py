@@ -389,7 +389,10 @@ def escape_top_meta(score: int) -> Tuple[str, str, str]:
     （與資費階梯、冪律子項同型的問題，見 tests/radar_subitem_audit.py）。
     新門檻錨在**實際分布**的 P99.5／P99（51／49 → 稀有度 0.55%／1.18%）；
     下兩級（45／25）稀有度本來就正常（2.05%／14.59%），不動。
-    ⚠️ 這是用全期分布回頭校門檻（in-sample），**只影響分級文案、不進任何交易條件**。
+    ⚠️ 這是用全期分布回頭校門檻（in-sample）。
+    ⚠️ **不只影響分級文案**（2026-12-25 更正）：`config.ESCAPE_ALERT_TIERS`（LINE 逃頂警報）與這組門檻同值，
+       `core/action_ensemble` 直接 import TOP_LEVEL_HOT／WARM 決定行動建議與倉位區間
+       → 改門檻＝改推播頻率與行動建議，要一起評估。
     ⚠️ 校準口徑揭露：重放時 `btc_d_trend=None, macro=None`（本機無這兩維的長史），
        但 LINE 推播路徑**真的會餵**（BTC.D 最多 5 分 + macro 最多 10 分）。
        → 生產分數會系統性高於重放，實際觸發頻率**高於**此處標示的稀有度。

@@ -6,13 +6,14 @@ watcher.py · 通用標的監控入口
 
   • BTC（BTCUSDT/BTC/…）   → 完整 BitcoinMonitor 雙向儀表板（逃頂五維＋抄底六維，原封不動）
   • 其他幣對（ETHUSDT…）   → 參數化 BitcoinMonitor（逃頂/抄底，停用 BTC 專屬維度，可得≤68/72）
-  • 台股（2330…）          → UniversalMonitor：趨勢方向＋籌碼逃頂/抄底＋三軸操作建議
+  • 台股（2330…）          → UniversalMonitor：趨勢方向＋籌碼逃頂＋操作建議（趨勢×逃頂）
                               （籌碼源未就緒時退回通用軸）
   • 美股 / 海外股          → UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能）
 
 為何美股/海外股看不到逃頂/抄底：加密那兩條量表近半維度吃永續（資金費率/OI）與 BTC 鏈上/
 減半週期，股票無對應資料；台股改用 TWSE/TPEx 籌碼/估值另建一套（core/relative_*_tw）。
-美股版逃頂/抄底曾以純 OHLCV 實作、回測近雜訊已撤下（C1，見 render 內註解）。
+美股版逃頂/抄底曾以純 OHLCV 實作、回測近雜訊已撤下（C1，見 render 內註解）；
+台股版抄底四維重驗也全無訊號，2026-12-25 撤下（見 core/relative_low_tw 檔頭）。
 
 通用軸資料源走 Yahoo v8 chart（service/ohlc_universal），與 Binance 無關，過公司 SSL。
 評分邏輯重用 Cow core（trend_direction / indicators），與 BTC_WATCH 同一份單一真實來源。
@@ -35,7 +36,6 @@ from core.trend_direction import compute_trend_score, trend_meta    # noqa: E402
 from core.action_ensemble import compute_trend_stance, compute_composite_action  # noqa: E402
 from core.relative_high_tw import (compute_relative_high_tw, relative_high_tw_meta,  # noqa: E402
                                    vol_snapshot, VOL_WINDOW)
-from core.relative_low_tw import compute_relative_low_tw, relative_low_tw_meta     # noqa: E402
 from service.ohlc_universal import (classify_symbol, fetch_ohlc,            # noqa: E402
                                     fetch_live_quote, live_quote_freshness, KIND_LABEL,
                                     is_daily_bar_forming, resolve_live_volume,
@@ -118,11 +118,11 @@ def _week52_range(df, price: float):
     return hi, lo, pos
 
 
-def _composite_panel(trend0: int, high0: int, low0: int):
-    """三軸 composite 操作面板（趨勢方向＋逃頂＋抄底）→ (ct_comp, comp_rows, act)。
+def _composite_panel(trend0: int, high0: int):
+    """composite 操作面板（趨勢方向＋逃頂；股票無有效抄底分數 → 傳 None）→ (ct_comp, comp_rows, act)。
     台股／美股分支邏輯完全相同（皆不傳 cycle_score，見呼叫端註解），抽共用避免複製貼上。
     act 一併回傳供警戒引擎偵測 action_key 變化（E2）。"""
-    act = compute_composite_action(trend0, high0, low0)
+    act = compute_composite_action(trend0, high0, None)
     _, comp_rows = _panel_stance("操作", f"{act['emoji']} {act['action']}", act["detail"])
     comp_rows.append(f"     {act['pos_label']}")
     ct_comp = f"操作  {act['emoji']} {act['action']}"
@@ -150,7 +150,7 @@ class UniversalMonitor:
         self.display = info["display"]
         self.yahoo = info["yahoo"]
         self.kind_label = KIND_LABEL.get(info["kind"], info["kind"])
-        self.is_tw = info["kind"] == "tw_stock"   # 台股有逃頂/抄底籌碼面板；美股僅通用軸
+        self.is_tw = info["kind"] == "tw_stock"   # 台股有逃頂籌碼面板；美股僅通用軸
         # 幣對 24/7：今日日棒判定不能套美股收盤時段。⚠ 主入口 `_build_monitor` 把所有 crypto
         # 都路由到 BitcoinMonitor，走 main() 時此旗標恆為 False；保留是給外部腳本／測試直接
         # 以 crypto info 實例化 UniversalMonitor 時不要套錯時段（2026-12-02 異族審查 No.13 標註）。
@@ -392,7 +392,7 @@ class UniversalMonitor:
         # 原用 close 極值僅為「52週收盤高/低」，較窄）。極值併入即時價，見 _week52_range
         hi, lo, pos = _week52_range(df, eff_price)
 
-        axis = "趨勢方向＋籌碼逃頂/抄底" if self.is_tw else "趨勢方向（順勢軸）"
+        axis = "趨勢方向＋籌碼逃頂" if self.is_tw else "趨勢方向（順勢軸）"
         header = [
             f"  通用監控儀表板 · {self.kind_label} · {axis}",
             f"  監測時間  {now}     邏輯來源  Cow 單一來源（core）",
@@ -479,27 +479,23 @@ class UniversalMonitor:
                                      ("ma_structure", "macd", "slope", "adx"))
         ct_trend = f"趨勢  {trend[0]:+d}/±100  {_bar_signed(trend[0])}  {trend_meta(trend[0])[0]}"
 
-        # 台股：完整逃頂/抄底（籌碼面）+ 三軸 composite；美股：僅趨勢×短線 stance
-        top_rows = low_rows = None
-        high = low = None               # E3 日誌快照用（fallback 分支無逃頂/抄底分數）
-        ct_top = ct_low = ""
+        # 台股：逃頂（籌碼面）+ composite（趨勢×逃頂）；美股：僅趨勢×短線 stance
+        top_rows = None
+        high = None                     # E3 日誌快照用（fallback 分支無逃頂分數）
+        ct_top = ""
         if self.is_tw and self._chip is not None:
             high = compute_relative_high_tw(row, df, chip=self._chip, forming_last=forming)
-            low = compute_relative_low_tw(row, df, chip=self._chip, forming_last=forming)
             _, top_rows = _panel(high, relative_high_tw_meta, 100, "逃頂訊號（台股籌碼）",
                                  ("technical", "valuation", "volume", "leverage", "institution",
                                   "tdcc", "vol_price"))
-            _, low_rows = _panel(low, relative_low_tw_meta, 100, "抄底訊號（台股籌碼）",
-                                 ("leverage", "technical", "institution", "valuation"))
             ct_top = f"逃頂  {high[0]}/100  {_bar(high[0], 100)}  {relative_high_tw_meta(high[0])[0]}"
-            ct_low = f"抄底  {low[0]}/100  {_bar(low[0], 100)}  {relative_low_tw_meta(low[0])[0]}"
-            # 三軸 composite：不傳 cycle_score（台股估值對底部是雜訊、且 max 僅 10 達不到 cycle 門檻）；
-            # 由重配重後的 low_score≥60 驅動 value 分支（已含融資清洗權重30 這個校準最強底部維）。
-            ct_comp, comp_rows, act = _composite_panel(trend[0], high[0], low[0])
+            # 抄底分數不進 composite（2026-12-25 撤下：四維總分 AUC 0.486），
+            # 台股因此不會再出現回踩加倉／左側佈局這類「因為便宜」的建議。
+            ct_comp, comp_rows, act = _composite_panel(trend[0], high[0])
             note = [f"  籌碼資料截至 {self._chip.get('as_of', '—')}（TWSE EOD；今日未收/連假自動取最近交易日）",
-                    "  ⚠ 台股逃頂/抄底 v0.5〔2026-07-02 全市場 swing 回測拍板〕：逃頂靠估值(PE/PB絕對",
-                    "     AUC~0.63)+量能見頂(0.648)；抄底靠融資清洗(0.564)。",
-                    "     已移除：抄底大戶(AUC 0.422 方向反)、抄底量價/結構(0.50/0.52 雜訊)、逃頂結構(0.483)。",
+                    "  ⚠ 台股逃頂 v0.5〔2026-07-02 全市場 swing 回測拍板〕：靠估值(PE/PB絕對",
+                    "     AUC~0.63)+量能見頂(0.648)；已移除逃頂結構(0.483)。",
+                    "     抄底分數已撤下（2026-12-25）：重驗總分 AUC 0.486，與亂猜無異。",
                     "     法人、量價背離(2026-11-20 修正回測 0.509)為弱維(AUC<0.55) 僅參考。"]
             note.insert(1, _mmr_line(self._mmr))
             if self._chip_err:
@@ -542,16 +538,16 @@ class UniversalMonitor:
             self._alert_banner = banner_rows(events)   # 保留顯示直到下批事件覆蓋
             # E3：事件＋觸發當下訊號快照落日誌（背景標的無本畫面分數 → 快照僅本標的事件附）
             snap = {"trend": trend[0], "high": high[0] if high else None,
-                    "low": low[0] if low else None, "action_key": (act or {}).get("action_key")}
+                    "low": None, "action_key": (act or {}).get("action_key")}
             for e in events:
                 journal_append(journal_record(e, snap if _plan_key(e["symbol"]) == sym_key else None))
             notify_beep()
         self._alert_state.update(pending)
         self._last_eff_price = eff_price               # e 鍵執行標記（E3）記價用
 
-        # 兩欄並排：操作｜趨勢、逃頂｜抄底（台股才有後者）— 與 BTC_WATCH 同一套版面（省垂直高度、一頁看完）
+        # 兩欄並排：操作｜趨勢；台股另有逃頂（單獨佔全寬）
         panels = [(t, r) for t, r in ((ct_comp, comp_rows), (ct_trend, trend_rows),
-                                      (ct_top, top_rows), (ct_low, low_rows)) if r]
+                                      (ct_top, top_rows)) if r]
 
         w_full = max((_dw(c) for c in (header + quote + note + plan_rows + self._alert_banner)),
                      default=40)
@@ -583,7 +579,7 @@ class UniversalMonitor:
             left.append("")
             if i + 1 < len(panels):
                 left.extend(_pair_lines(panels[i], panels[i + 1], wl, wr))
-            else:                                    # 奇數面板（美股僅操作+趨勢時不會發生）→ 佔全寬
+            else:                                    # 奇數面板（台股的逃頂）→ 佔全寬
                 left.extend(_panel_block(panels[i][0], panels[i][1], W))
 
         left += ["", _title("說明", W)]
@@ -669,7 +665,7 @@ def _build_monitor(info: dict):
             top_cap=68, low_cap=72, oi_unit=info["base"], nav=True,
             title=f"{info['base']} 加密雙向監控 · 逃頂(可得≤68) + 抄底(可得≤72)",
         )
-    return UniversalMonitor(info)                   # 股票：台股含籌碼逃頂/抄底，美股/海外股僅通用軸
+    return UniversalMonitor(info)                   # 股票：台股含籌碼逃頂，美股/海外股僅通用軸
 
 
 def main():
@@ -693,7 +689,7 @@ def main():
         elif info["kind"] == "crypto":
             label = f"{info['base']} 加密雙向雷達（逃頂/抄底，停用 BTC 專屬維度）"
         elif info["kind"] == "tw_stock":
-            label = f"{kind_label} 籌碼逃頂/抄底＋三軸操作（籌碼未就緒時退通用軸）"
+            label = f"{kind_label} 籌碼逃頂＋操作建議（籌碼未就緒時退通用軸）"
         else:
             label = f"{kind_label} 通用軸（趨勢方向）"
         print(f"\n→ 判定：{info['display']}（{kind_label}）→ {label}\n")

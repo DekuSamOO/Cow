@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
-from stock_profile import (_coverage, _dims, _fmt_money, _low_position_note,   # noqa: E402
+from stock_profile import (_coverage, _dims, _fmt_money,   # noqa: E402
                            _margin_chg, _momentum_block, render, short_term_traits)
 from core.momentum import time_series_momentum                                 # noqa: E402
 
@@ -240,8 +240,7 @@ def _fake_profile(**over):
          "chip": {"as_of": "2026-08-11", "valuation": {"pe": 32.0, "pb": 10.5, "yield": 0.92},
                   "tdcc": {"as_of": "20260807", "major_pct": 84.7, "retail_pct": 8.9}},
          "radar": {"high": {"score": 43, "label": "🟡 偏熱警戒", "dims": {}},
-                   "low": {"score": 40, "label": "🟡 偏冷觀察", "dims": {},
-                           "position_note": None}, "coverage_note": None}}
+                   "low": None, "low_note": "台股抄底分數已撤下", "coverage_note": None}}
     p.update(over)
     return p
 
@@ -264,14 +263,12 @@ def test_turnover_ratio_is_stationary_but_full_pctile_is_not():
     assert st["turnover_pctile_2y"] < st["turnover_pctile"]            # 滾動窗較不受汙染
 
 
-def test_low_position_note_fires_only_on_lopsided_score_at_high_position():
-    """抄底位置交叉檢查下沉到引擎：leverage 佔總分過半 **且** 位置不低才示警。
-    低位置的融資暴減正是該維回測到的情境，不該打擾。"""
-    lopsided = (76, {"leverage": {"score": 40}})
-    assert _low_position_note(lopsided, 91) is not None      # 高檔＋單維獨大 → 示警
-    assert _low_position_note(lopsided, 20) is None          # 低檔 → 正是該維的情境
-    assert _low_position_note((76, {"leverage": {"score": 10}}), 91) is None  # 分數分散
-    assert _low_position_note(lopsided, None) is None        # 無位置資料不猜
+def test_tw_low_radar_is_withdrawn():
+    """台股抄底 2026-12-25 撤下：報告只印撤下說明，不印分數與「低估」類標籤。"""
+    out = render(_fake_profile())
+    assert "抄底分數已撤下" in out
+    assert "**抄底" not in out and "低估" not in out
+    assert "**逃頂 43/100" in out
 
 
 def test_price_source_is_tracked_not_inferred():

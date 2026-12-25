@@ -401,6 +401,17 @@ def snapshot_market_state():
     except Exception as e:
         print(f"  ⚠ ETF 快取刷新失敗：{e}")
 
+    # 資費歷史近期檔（雲端打 fapi 回 451，只能讀 repo 內這份；同 etf_flow 的作法）
+    try:
+        from service.funding_history import export_recent
+        last = export_recent()
+        if last is not None:
+            print(f"  ✓ 資費歷史近期檔已更新（最新 {last:%Y-%m-%d %H:%M} UTC）")
+        else:
+            print("  ⚠ 資費歷史沒有新資料（fapi 不可達，或今天已更新過）")
+    except Exception as e:
+        print(f"  ⚠ 資費歷史更新失敗：{e}")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Git Push

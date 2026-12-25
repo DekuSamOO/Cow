@@ -320,8 +320,9 @@ MINER_EFF_ANCHORS: tuple = (
 #   ③ 消費端盤點補了兩個洞：
 #      P-1 builders._build_forecast_box 原為二元判斷，observe 會渲染成
 #          「🚀 牛市最高價預測 $0/$0/$0」（方向相反且看起來很確定）→ 已補 observe 分支
-#      P-2 bottom_floors 不受本開關影響（直接呼叫 project_bear_bottom），
+#      P-2 bottom_floors 不受**象限判定**影響（直接呼叫 project_bear_bottom），
 #          observe 時 final_low 仍會印 → 拍板 B 案：保留數字、呈現層加註記
+#          （2026-12-25 起 ATH 錨的選法跟著本開關走，兩邊不再各錨各的）
 #   驗收：Cow 全套 545 passed, 0 failed
 #
 # ⚠️ 回滾：改回 "v1" 即可，v1 路徑完整保留、零改動。

@@ -730,7 +730,7 @@ def _build_bottom_eval_box(s):
 
         # ── P-2（2026-09-02 拍板 B 案）：observe 時標注四季論處於觀察期 ──────
         # `compute_all_bottom_estimates()` 直接呼叫 `project_bear_bottom()`，
-        # **繞過 forecast_price 的象限判定、不受 season_engine 影響**。
+        # **繞過 forecast_price 的象限判定**（season_engine 只影響它選哪個 ATH 當錨）。
         # 所以四季論 v2 判 observe（不出目標價）時，這裡的 final_low 仍會照印，
         # 同一張卡上會同時出現「不出目標價」與一個具體價位——語意打架。
         #

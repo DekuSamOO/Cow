@@ -306,3 +306,49 @@ class TestGetDynamicRiskFreeRate:
             assert apy >= 0.05
         except Exception as e:
             pytest.fail(f"calculate_bs_apy() 使用動態利率時崩潰: {e}")
+
+
+# ────────────────────────────────────────────────────────────────
+# 即時價基準（2026-12-25）：建議、距離、APY 與畫面現價同一個價
+# ────────────────────────────────────────────────────────────────
+
+class TestLivePriceBasis:
+    @pytest.mark.parametrize("pt", ["SELL_HIGH", "BUY_LOW"])
+    def test_price_none_equals_daily_close(self, pt):
+        row = _make_indicator_row(50_000)
+        assert calculate_ladder_strategy(row, pt) == calculate_ladder_strategy(row, pt, price=50_000)
+
+    def test_sell_high_uses_live_price(self):
+        """日線收盤 50,000、盤中漲到 60,000：行權價不得低於現價，距離以 60,000 起算。"""
+        row = _make_indicator_row(50_000)
+        old = calculate_ladder_strategy(row, "SELL_HIGH")
+        new = calculate_ladder_strategy(row, "SELL_HIGH", price=60_000)
+        assert old[0]["Strike"] < 60_000                      # 舊口徑的錯：建議賣價比現價低
+        # 手算：日線基準 max(BB 51,500, R1 52,000)+ATR 1,000=53,000 < 現價下限 60,000x1.015=60,900
+        assert new[0]["Strike"] == pytest.approx(60_900)
+        assert new[0]["Distance"] == pytest.approx(1.5)
+        for t in new:
+            assert t["Distance"] == pytest.approx((t["Strike"] / 60_000 - 1) * 100)
+
+    def test_buy_low_uses_live_price(self):
+        """盤中跌到 40,000：手算 min(48,000-1,000x1.2, 40,000x0.985)=39,400。"""
+        row = _make_indicator_row(50_000)
+        new = calculate_ladder_strategy(row, "BUY_LOW", price=40_000)
+        assert new[0]["Strike"] == pytest.approx(39_400)
+        assert new[0]["Distance"] == pytest.approx((40_000 / 39_400 - 1) * 100)
+
+    def test_suggestion_passes_live_price_to_both_ladders(self):
+        from strategy.dual_invest import get_current_suggestion
+        row = _make_indicator_row(50_000)
+        row["RSI_14"] = 50.0
+        df = pd.DataFrame([row], index=[pd.Timestamp("2026-12-23")])     # 週三，濾網不擋
+        s = get_current_suggestion(df, price=60_000)
+        assert s["close"] == 60_000
+        assert s["sell_ladder"] == calculate_ladder_strategy(row, "SELL_HIGH", 3, 60_000)
+        assert s["buy_ladder"] == calculate_ladder_strategy(row, "BUY_LOW", 3, 60_000)
+        assert get_current_suggestion(df)["close"] == 50_000
+
+    def test_chart_cache_key_changes_with_price(self):
+        from handler.tab_dual_invest import _make_dual_cache_key
+        df = pd.DataFrame({"close": [1.0]}, index=[pd.Timestamp("2026-12-23")])
+        assert _make_dual_cache_key(df, 3, 60_100) != _make_dual_cache_key(df, 3, 60_900)

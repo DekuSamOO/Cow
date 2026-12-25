@@ -50,8 +50,6 @@ from core.indicators import calculate_technical_indicators          # noqa: E402
 from core.momentum import momentum_ref_rows, time_series_momentum   # noqa: E402
 from core.relative_high_tw import (compute_relative_high_tw,        # noqa: E402
                                    relative_high_tw_meta, vol_snapshot)
-from core.relative_low_tw import (compute_relative_low_tw,          # noqa: E402
-                                  relative_low_tw_meta)
 from core.relative_universal import midrank_pctile                  # noqa: E402
 from core.trend_direction import compute_trend_score, trend_meta    # noqa: E402
 from service.ohlc_universal import (classify_symbol, fetch_ohlc,    # noqa: E402
@@ -389,18 +387,13 @@ def profile(raw_symbol: str) -> dict:
         out["name"] = name or out["name"]
         out["tw_market"] = market
         h = compute_relative_high_tw(row, ind, chip=chip)
-        lo = compute_relative_low_tw(row, ind, chip=chip)
         out["radar"] = {
             "high": {"score": h[0], "label": relative_high_tw_meta(h[0])[0],
                      "dims": _dims(h[1])},
-            "low": {"score": lo[0], "label": relative_low_tw_meta(lo[0])[0],
-                    "dims": _dims(lo[1]),
-                    # 位置交叉檢查**下沉到引擎**，不再只寫在 agent prompt 裡：抄底
-                    # leverage 維（融資暴減，滿分 40、AUC 0.564）回測情境是「斷頭清洗」，
-                    # 但該維**不看價格位置**——高檔獲利了結造成的融資減少同樣拿滿分，
-                    # 於是會出現「52週位置 90%、PB 判🔴偏貴，標籤卻寫『明確低估』」。
-                    # 配重經過回測不動，但機器要把矛盾講出來，不能靠讀者自己想起來。
-                    "position_note": _low_position_note(lo, out["pos_52w_pct"])},
+            # 抄底 2026-12-25 撤下：四維全無訊號（總分 AUC 0.486，見 core/relative_low_tw 檔頭）。
+            # 保留 key 給 None，--json 消費端才分得出「撤下」與「漏抓」。
+            "low": None,
+            "low_note": "台股抄底分數已撤下（重驗總分 AUC 0.486，與亂猜無異），不提供",
             # 涵蓋率警語也要掛在雷達：量能維吃的是同一個受涵蓋率影響的分位，
             # 只看雷達區塊的讀者原本無從得知母體有缺漏（2026-08-12 驗收）。
             "coverage_note": (
@@ -434,22 +427,6 @@ def _dims(signals: dict) -> dict:
     return {k: {"score": v.get("score"), "max": v.get("max"), "label": v.get("label"),
                 "note": v.get("note"), "sub": v.get("sub") or {}}
             for k, v in signals.items()}
-
-
-def _low_position_note(low_result, pos_52w):
-    """抄底分數的位置交叉檢查（純顯示，不改分數）。
-    `low_result` 為 `compute_relative_low_tw` 的 (score, signals)。
-    只有在「leverage 維佔了總分一大半」且「價格位置不低」時才示警——這正是該維會誤導的
-    組合；低位置的融資暴減本來就是它回測到的情境，不該打擾。"""
-    if pos_52w is None:
-        return None
-    score, sig = low_result
-    lev = (sig.get("leverage") or {}).get("score", 0)
-    if score <= 0 or lev / score < 0.5 or pos_52w < 60:
-        return None
-    return (f"⚠ 抄底 {score} 分中 {lev} 分來自 leverage（融資暴減）單一維，"
-            f"而 52 週位置 {pos_52w:.0f}%。該維不看價格位置——高檔獲利了結造成的融資減少"
-            "同樣拿高分。此處**不可讀成「跌深可接刀」**，請對照逃頂側的估值維再判。")
 
 
 def _momentum_block(df) -> dict:
@@ -491,8 +468,8 @@ _MARGIN_MAX_GAP_DAYS = 5
 def _margin_chg(df):
     """融資餘額**日變化%**（climber DB 才有 Margin_Balance）。資料不可用時回 None。
 
-    ⚠️ 這個值會直接餵進 `compute_relative_low_tw` 的 `leverage` 維——**抄底側滿分 40 的
-    最強維**，門檻 −1/−3/−5% 是在**日變化**上校準的（AUC 0.564，正本
+    ⚠️ 這個值會直接餵進 `compute_relative_high_tw` 的 `leverage` 維（2026-12-25 前也餵抄底側，
+    已撤下），門檻是在**日變化**上校準的（正本
     `scripts/tw_calib_extract.py` 用 `Margin_Balance.pct_change()`＝日變化）。
     餵不同口徑進去就是拿別的尺去量校準好的門檻。
 
@@ -670,13 +647,11 @@ def render(p: dict) -> str:
         L.append("## 已回測雷達（台股籌碼，AUC 見 FINDINGS-cow-radar-backtests）")
         if p["radar"].get("coverage_note"):
             L.append(f"- {p['radar']['coverage_note']}")
-        for side, zh in (("high", "逃頂"), ("low", "抄底")):
-            r = p["radar"][side]
-            L.append(f"- **{zh} {r['score']}/100　{r['label']}**")
-            for k, v in r["dims"].items():
-                L.append(f"  - {k}：{v['score']}/{v['max']} {v['label']}")
-            if r.get("position_note"):
-                L.append(f"  - {r['position_note']}")
+        r = p["radar"]["high"]
+        L.append(f"- **逃頂 {r['score']}/100　{r['label']}**")
+        for k, v in r["dims"].items():
+            L.append(f"  - {k}：{v['score']}/{v['max']} {v['label']}")
+        L.append(f"- {p['radar']['low_note']}")
         c = p["chip"]
         v = c["valuation"]
         # PE 一律連基期一起印。單獨一個 PE 數字，讀者無從判斷它的近四季 EPS 算到哪一季為止，

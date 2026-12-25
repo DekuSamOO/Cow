@@ -22,7 +22,7 @@ import pytest
 
 from core.season_forecast import (
     derive_effective_state, _derive_market_axis, _raw_market_axis,
-    forecast_price, HALVING_DATES, _SEASON_V2_TABLE,
+    forecast_price, project_bear_bottom, HALVING_DATES, _SEASON_V2_TABLE,
 )
 
 _T = ("spring", "summer", "autumn", "winter")
@@ -315,3 +315,89 @@ def test_v1_still_selectable_as_fallback():
     fc = forecast_price(70000.0, season_engine="v1")
     assert fc["season_engine"] == "v1"
     assert fc["forecast_type"] in ("bull_peak", "bear_bottom")   # v1 永遠不產生 "observe"
+
+
+# ---------------------------------------------------------------------------
+# project_bear_bottom 的 ATH 錨跟著 SEASON_ENGINE 走（2026-12-25）
+# ---------------------------------------------------------------------------
+
+_H4 = HALVING_DATES[3]          # 2024-04-19
+
+
+def _cycle_df(cycle_peak, last, end):
+    """上一輪高點 60,000、本輪高點 cycle_peak、收在 last 的合成日線。"""
+    idx = pd.date_range("2020-06-01", end, freq="D")
+    s = pd.Series(30_000.0, index=idx)
+    s[pd.Timestamp("2021-11-10")] = 60_000.0
+    s[idx >= pd.Timestamp(_H4)] = last
+    s[pd.Timestamp("2025-10-06")] = cycle_peak
+    return pd.DataFrame({"close": s})
+
+
+def test_bear_bottom_anchor_near_cycle_high_uses_current_cycle():
+    """現價離本輪高點 5% 以內：v2 錨本輪高點；v1 會退回上一輪 60,000（本次修的錯）。"""
+    as_of = datetime(2026, 9, 1)                       # 時間秋季
+    px = 200_000 * 0.97
+    df = _cycle_df(200_000.0, px, as_of)
+    v2 = project_bear_bottom(px, df, as_of, season_engine="v2")
+    v1 = project_bear_bottom(px, df, as_of, season_engine="v1")
+    assert v2["ath_ref"] == 200_000.0
+    assert v1["ath_ref"] == 60_000.0                   # 回滾路徑保留原行為
+    assert v2["bottom_mid"] == pytest.approx(200_000 * v2["bottom_mult_point"])
+
+
+def test_bear_bottom_default_follows_config(monkeypatch):
+    import config
+    as_of, px = datetime(2026, 9, 1), 200_000 * 0.97
+    df = _cycle_df(200_000.0, px, as_of)
+    monkeypatch.setattr(config, "SEASON_ENGINE", "v2")
+    assert project_bear_bottom(px, df, as_of)["ath_ref"] == 200_000.0
+    monkeypatch.setattr(config, "SEASON_ENGINE", "v1")
+    assert project_bear_bottom(px, df, as_of)["ath_ref"] == 60_000.0
+
+
+def test_bear_bottom_same_when_far_below_high():
+    """離高點遠（現況）：兩套規則同一個錨，這次改動不改數字。"""
+    as_of, px = datetime(2026, 9, 1), 90_000.0
+    df = _cycle_df(200_000.0, px, as_of)
+    a = project_bear_bottom(px, df, as_of, season_engine="v1")
+    b = project_bear_bottom(px, df, as_of, season_engine="v2")
+    assert a == b
+
+
+def test_bear_bottom_early_spring_keeps_previous_cycle():
+    """減半後不久、本輪還沒有像樣的高點：v2 仍用上一輪 ATH。"""
+    as_of = datetime(2028, 6, 1)
+    idx = pd.date_range("2024-06-01", as_of, freq="D")
+    s = pd.Series(90_000.0, index=idx)
+    s[pd.Timestamp("2025-10-06")] = 200_000.0
+    b = project_bear_bottom(90_000.0, pd.DataFrame({"close": s}), as_of, season_engine="v2")
+    assert b["ath_ref"] == 200_000.0 and "前一週期" in b["ath_ref_label"]
+
+
+def test_bear_bottom_and_forecast_share_anchor_in_v2(monkeypatch):
+    """forecast_price（v2 熊底格）與 bottom_floors 用的投影必須是同一個錨。"""
+    import core.season_forecast as sf
+    monkeypatch.setattr(sf, "_derive_market_axis", lambda *a, **k: ("bear", None))
+    as_of, px = datetime(2026, 9, 1), 200_000 * 0.97
+    df = _cycle_df(200_000.0, px, as_of)
+    fc = forecast_price(px, df, as_of=as_of, season_engine="v2")
+    assert fc["forecast_type"] == "bear_bottom"
+    assert fc["ath_ref"] == project_bear_bottom(px, df, as_of, season_engine="v2")["ath_ref"]
+
+
+def test_forecast_v1_not_affected_by_config_v2():
+    """config 是 v2 時，明確指定 v1 的 forecast_price 仍走 v1 的錨（回滾不能半套）。"""
+    as_of, px = datetime(2026, 9, 1), 200_000 * 0.97
+    df = _cycle_df(200_000.0, px, as_of)
+    df.loc[df.index >= pd.Timestamp("2026-08-30"), "close"] = px
+    import core.season_forecast as sf
+    seen = []
+    orig = sf.project_bear_bottom
+    try:
+        sf.project_bear_bottom = lambda *a, **k: (seen.append(k.get("season_engine")), orig(*a, **k))[1]
+        sf._derive_real_season, keep = (lambda **k: ("autumn", "秋", "", "", True)), sf._derive_real_season
+        fc = sf.forecast_price(px, df, as_of=as_of, season_engine="v1")
+    finally:
+        sf.project_bear_bottom, sf._derive_real_season = orig, keep
+    assert seen == ["v1"] and fc["ath_ref"] == 60_000.0

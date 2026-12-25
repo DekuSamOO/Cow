@@ -8,7 +8,7 @@ Tab 3: 雙幣理財顧問
     在圖上疊加 SELL_HIGH 行權梯（紅色水平線）與 BUY_LOW 梯（綠色水平線），
     並以 ATR Band 顯示隱含波動範圍，幫助直觀判斷各檔位合理性
 - 右側新增「APY 機會成本雷達圖」：比較各檔 APY vs DeFi 活存利率
-- [Task #7] 梯形圖按 (btc.index[-1], t_days) hash 快取，切換期限才重建
+- [Task #7] 梯形圖按 (btc.index[-1], t_days, 現價) hash 快取，期限或現價變動才重建
 """
 import hashlib
 import streamlit as st
@@ -21,10 +21,10 @@ from strategy.dual_invest import get_current_suggestion, calculate_ladder_strate
 
 
 def _make_dual_cache_key(btc: pd.DataFrame, t_days: int, current_price: float) -> str:
-    """Tab 3 快取鍵：數據最後時間戳 + 產品期限 + 現價千位數（千元級變化才重建圖表）"""
+    """Tab 3 快取鍵：數據最後時間戳 + 產品期限 + 現價（整數美元）。
+    行權價與 APY 都隨現價變，舊的「每 $1,000 才重建」會讓圖與下方表格數字不同。"""
     last_idx = str(btc.index[-1]) if not btc.empty else "empty"
-    price_bucket = int(current_price // 1000)  # 每移動 $1,000 才重建
-    raw = f"{last_idx}|{len(btc)}|t{t_days}|p{price_bucket}"
+    raw = f"{last_idx}|{len(btc)}|t{t_days}|p{current_price:.0f}"
     return hashlib.md5(raw.encode()).hexdigest()[:16]
 
 
@@ -177,17 +177,18 @@ def render(btc, realtime_data):
         f"  若 APY(年化) 低於此值，建議改為單純放貸。"
     )
 
-    suggestion    = get_current_suggestion(btc, t_days=t_days)
     curr_row      = btc.iloc[-1]
     current_price = realtime_data.price or float(curr_row['close'])
+    # 建議、距離、APY 與畫面上的「現價」同一個基準（取不到即時價時兩者都是日線收盤）
+    suggestion    = get_current_suggestion(btc, t_days=t_days, price=current_price)
 
     # ──────────────────────────────────────────────────────────────
     # [Task #7] 行權梯形圖（Session State 快取）
-    # 切換期限 (t_days) 或現價移動 $1,000 時 cache_key 改變 → 重新計算
+    # 切換期限 (t_days) 或現價變動時 cache_key 改變 → 重新計算；只留最新一張圖
     # ──────────────────────────────────────────────────────────────
     cache_key    = _make_dual_cache_key(btc, t_days, current_price)
     ss_hash_key  = "tab_dual_cache_key"
-    ss_chart_key = f"tab_dual_fig_{cache_key}"
+    ss_chart_key = "tab_dual_fig"
 
     if (st.session_state.get(ss_hash_key) == cache_key
             and ss_chart_key in st.session_state):

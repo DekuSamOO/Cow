@@ -162,11 +162,13 @@ def calculate_bs_apy(S, K, T_days, sigma_annual, option_type='call', apy_floor=0
     return max(apy, apy_floor)
 
 
-def calculate_ladder_strategy(row, product_type, t_days=3):
+def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
     """
     生成 3 檔梯形行權價建議 (含 BS APY 預估)
     product_type: 'SELL_HIGH' | 'BUY_LOW'
     t_days: 產品期限（天），用於計算 APY，預設 3 天
+    price: 現價；給了就用它算行權價下限、距離與 APY（live 顧問用），
+           不給＝日線最後收盤（回測／校準用，行為不變）。ATR、布林、R/S 仍取自日線。
 
     資金權重 激進30%/中性30%/保守40%：2026-06-17 已回測（tests/dual_invest_ladder_calib.py）並
     經使用者拍板**維持**。實證權利金懸崖——僅激進檔賺真權利金（SELL_HIGH~25.6%/BUY_LOW~10.4%），
@@ -174,7 +176,7 @@ def calculate_ladder_strategy(row, product_type, t_days=3):
     少被行權、保部位為刻意取捨（非未擬合疏漏）。要改偏好重跑 calib 即可。
     """
     atr = row['ATR']
-    close = row['close']
+    close = row['close'] if price is None else float(price)
     vol_factor = 1.2 if (atr / close) > 0.02 else 1.0
 
     # 年化波動率 (ATR 估算)
@@ -217,8 +219,10 @@ def calculate_ladder_strategy(row, product_type, t_days=3):
     return targets
 
 
-def get_current_suggestion(df, ma_short_col='EMA_20', ma_long_col='SMA_50', t_days=3):
-    """生成當前雙幣理財建議（含梯形行權價與 APY 估算）"""
+def get_current_suggestion(df, ma_short_col='EMA_20', ma_long_col='SMA_50', t_days=3, price=None):
+    """生成當前雙幣理財建議（含梯形行權價與 APY 估算）。
+    price：即時價，行權價／距離／APY 全部以它為準；None 退回日線最後收盤。
+    趨勢與週末濾網仍看日線。"""
     if df.empty:
         return None
     curr_row = df.iloc[-1]
@@ -228,8 +232,8 @@ def get_current_suggestion(df, ma_short_col='EMA_20', ma_long_col='SMA_50', t_da
     is_bearish = curr_row[ma_short_col] < curr_row[ma_long_col]
     is_weekend = weekday >= 5
 
-    sell_ladder = [] if is_weekend else calculate_ladder_strategy(curr_row, "SELL_HIGH", t_days)
-    buy_ladder = [] if (is_weekend or is_bearish) else calculate_ladder_strategy(curr_row, "BUY_LOW", t_days)
+    sell_ladder = [] if is_weekend else calculate_ladder_strategy(curr_row, "SELL_HIGH", t_days, price)
+    buy_ladder = [] if (is_weekend or is_bearish) else calculate_ladder_strategy(curr_row, "BUY_LOW", t_days, price)
 
     reasons = []
     if is_weekend:
@@ -248,7 +252,7 @@ def get_current_suggestion(df, ma_short_col='EMA_20', ma_long_col='SMA_50', t_da
 
     return {
         "time": curr_time,
-        "close": curr_row['close'],
+        "close": curr_row['close'] if price is None else float(price),
         "sell_ladder": sell_ladder,
         "buy_ladder": buy_ladder,
         "explanation": reasons,

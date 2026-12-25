@@ -489,7 +489,8 @@ def relative_low_meta(score: int) -> Tuple[str, str, str]:
     ——最高兩級在真底也從沒到過，是死檔位。
     新門檻錨在實際分布的 P99.5／P99（56／54 → 稀有度 0.67%／1.53%）；
     下兩級（45／26）稀有度正常（10.15%／35.76%），僅 25→26 隨階梯重訂微調。
-    ⚠️ in-sample 校準，**只影響分級文案、不進任何交易條件**。
+    ⚠️ in-sample 校準。**不只影響分級文案**（2026-12-25 更正）：`core/action_ensemble` 直接 import
+       LOW_LEVEL_STRONG／VALUE 決定行動建議與倉位區間 → 改門檻＝改行動建議，要一起評估。
     ⚠️ 校準口徑同 escape_top_meta：重放少餵 btc_d_trend/macro，生產分數會系統性偏高。
 
     2026-08-26 於最低端新增第六級 `⛔ 實證否決區`（<=LOW_VETO_VALIDATED=5）。

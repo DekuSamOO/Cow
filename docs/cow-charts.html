@@ -124,7 +124,7 @@
      離線時頁面打得開，但資料抓不到的圖會留空並標原因（不編造）。
    - 資料由瀏覽器直接抓公開 API：台股 FinMind、加密 OKX＋alternative.me、
      美股 Yahoo chart（無 CORS，依序試公開 CORS 代理，失敗留空標原因）。
-   - 評分對齊 Cow 空間（watcher.py 重現版）：台股 twHigh/twLow、加密 escapeTop/relativeLow
+   - 評分對齊 Cow 空間（watcher.py 重現版）：台股 twHigh（抄底 2026-12-25 撤下）、加密 escapeTop/relativeLow
      的門檻與權重相同；瀏覽器抓不到的維度（台股 TDCC 集保、加密 ETF/SOPR/MVRV/BTC.D/總經、
      OI 歷史）以 0 分計並在頁面標示「簡化版」，故分數上限低於空間版、可能略低。 */
 var $ = function(s){ return document.querySelector(s); };
@@ -294,15 +294,13 @@ var rescale=function(s,newMax){ return s.max<=0?{score:s.score,max:newMax,label:
 function panelMeta(kind,score){
   if(kind==="twHigh")return score>=65?["強烈逃頂","var(--red)"]:score>=45?["明確過熱","var(--orange)"]:
     score>=30?["偏熱警戒","var(--yellow)"]:score>=15?["中性","var(--dim)"]:["無過熱","var(--green)"];
-  if(kind==="twLow")return score>=65?["強力低估","var(--green)"]:score>=45?["明確低估","var(--green)"]:
-    score>=30?["偏冷觀察","var(--yellow)"]:score>=15?["中性","var(--dim)"]:["無底部訊號","var(--red)"];
   if(kind==="esc")return score>=51?["強烈逃頂訊號","var(--red)"]:score>=49?["明確過熱","var(--orange)"]:
     score>=45?["偏熱警戒","var(--yellow)"]:score>=25?["中性","var(--dim)"]:["無過熱","var(--green)"];
   return score>=56?["強力抄底訊號","var(--green)"]:score>=54?["明確低估","var(--green)"]:
     score>=45?["偏冷觀察","var(--yellow)"]:score>=26?["中性","var(--dim)"]:
     score>5?["無底部訊號","var(--red)"]:["實證否決區（≤5）","var(--red)"];
 }
-/* 台股面板：權重/門檻同 twHigh/twLow；TDCC 集保瀏覽器抓不到 → 該維 0 分（簡化版） */
+/* 台股面板：權重/門檻同 twHigh（抄底四維重驗無訊號，已撤下）；TDCC 集保瀏覽器抓不到 → 該維 0 分（簡化版） */
 function twHigh(ind,chip){
   var div=divergenceCombo(ind,"top");
   var dS=div.n>=2?20:div.n===1?Math.round(9+5*div.strength):0;
@@ -340,38 +338,6 @@ function twHigh(ind,chip){
   var score=Math.max(0,Math.min(100,dims.reduce(function(a,d){return a+d.score;},0)));
   var meta=panelMeta("twHigh",score);
   return {title:"逃頂",score:score,cap:100,level:meta[0],color:meta[1],dims:dims};
-}
-function twLow(ind,chip){
-  var chg=chip.finChgPct,leverage;
-  if(chg==null)leverage={name:"槓桿清洗",score:0,max:30,label:"融資 無資料"};
-  else leverage={name:"槓桿清洗",max:30,
-    score:chg<=-5?30:chg<=-3?21:chg<=-1?10:0,label:"融資餘額日增 "+signed(chg)+"%"};
-  leverage=rescale(leverage,40); leverage.name="槓桿清洗"; leverage.na=chg==null;
-  var div=divergenceCombo(ind,"bottom");
-  var dS=div.n>=2?17:div.n===1?Math.round(7+5*div.strength):0;
-  var rsi=ind.last.RSI_14,rS=0;
-  if(rsi!=null)rS=rsi<=20?8:rsi<=30?4:0;
-  var technical=rescale({score:dS+rS,max:25,
-    label:"背離×"+div.n+"；RSI "+(rsi==null?"—":Math.round(rsi))},30);
-  technical.name="技術回穩";
-  var net=chip.totalNet,institution;
-  if(net==null)institution={name:"法人吸籌",score:0,max:20,na:true,label:"法人 無資料"};
-  else{ var av=avgVol(ind.bars),ratio=av?net/av*100:null;
-    if(ratio===null)institution={name:"法人吸籌",score:net>0?7:0,max:20,label:"法人 "+(net>0?"買超":"賣超/平")};
-    else institution={name:"法人吸籌",max:20,
-      score:ratio>=20?20:ratio>=8?13:ratio>=3?6:0,
-      label:"法人 "+signed(ratio,0)+"% 均量"}; }
-  var valuation;
-  if(!chip.valuation)valuation={name:"估值深跌",score:0,max:10,na:true,label:"估值 無資料"};
-  else{ var pe=chip.valuation.pe,pb=chip.valuation.pb,peS=0,pbS=0;
-    if(pe!=null&&pe>0)peS=pe<10?5:pe<15?3:0;
-    if(pb!=null&&pb>0)pbS=pb<1?5:pb<1.5?3:0;
-    valuation={name:"估值深跌",score:peS+pbS,max:10,
-      label:"PE "+(pe==null?"—":pe.toFixed(1))+"；PB "+(pb==null?"—":pb.toFixed(2))}; }
-  var dims=[leverage,technical,institution,valuation];
-  var score=Math.max(0,Math.min(100,dims.reduce(function(a,d){return a+d.score;},0)));
-  var meta=panelMeta("twLow",score);
-  return {title:"抄底",score:score,cap:100,level:meta[0],color:meta[1],dims:dims};
 }
 /* 加密面板：權重/門檻同 escapeTop/relativeLow；ETF/SOPR/MVRV/BTC.D/總經/OI歷史
    瀏覽器無免費 CORS 源 → 0 分（簡化版，上限低於空間版） */
@@ -701,7 +667,8 @@ var LAYERS=[
 ];
 function layerAvailable(info,id){
   if(id==="k"||id==="vol"||id==="atr")return true;
-  if(id==="high"||id==="low")return info.kind!=="us";
+  if(id==="high")return info.kind!=="us";
+  if(id==="low")return info.kind==="crypto";
   if(id==="foreign"||id==="trust"||id==="fin"||id==="short")return info.kind==="tw";
   if(id==="funding"||id==="oi")return info.kind==="crypto";
   return false;
@@ -726,7 +693,7 @@ function panelsAt(info,data,i,ind){
   var date=data.bars[i].date,p;
   if(info.kind==="tw"){
     var c=chipAsOf(data,i);
-    p=[twHigh(ind,c.chip),twLow(ind,c.chip)];p.asOf=c.asOf;
+    p=[twHigh(ind,c.chip)];p.asOf=c.asOf;
     return p;
   }
   var last=i===data.bars.length-1,f=data.fundingByDate[date];
@@ -741,7 +708,7 @@ function scoreSeries(info,data){
     var p=panelsAt(info,data,i,indicators(bars.slice(0,i+1)));
     data._panels[i]=p;
     if(info.kind==="tw"&&!p.asOf)continue;
-    high[i]=p[0].score;low[i]=p[1].score;
+    high[i]=p[0].score;if(p[1])low[i]=p[1].score;
   }
   return {high:high,low:low};
 }
@@ -976,7 +943,7 @@ function renderMain(info,data,ind,onDay){
     body.querySelector("#mainNote").textContent=
       "顯示 "+bars[v.from].date+" ~ "+bars[v.to].date+"（"+n+" 根日K），所有序列同一張圖疊加；"+
       "圖下方勾選自選顯示，全部疊在同一張圖：價格左軸，逃頂/抄底分 0-100 與法人累計/融資融券/資金費率/OI（各依自身可見區間正規化 0-100%、虛線）共用右軸，量柱半透明疊底部，實際值看滑鼠提示。"+
-      (info.kind==="tw"?"籌碼歷史約近 2 年（FinMind），更早區間該序列留空；分數簡化版（缺 TDCC）。":
+      (info.kind==="tw"?"籌碼歷史約近 2 年（FinMind），更早區間該序列留空；分數簡化版（缺 TDCC）；台股抄底分已撤下（重驗無訊號）。":
        info.kind==="crypto"?"資金費率/OI 歷史有限，超出範圍留空；分數簡化版（缺 OI/鏈上/總經）。":
        "美股無逃頂/抄底與籌碼序列，該勾選停用。");
   }
@@ -1234,7 +1201,7 @@ function scoreHistory(info,data){
     if(info.kind==="tw"){
       var chip=data.chipByDate[date];
       if(!chip){high.push(null);low.push(null);missing++;continue;}
-      high.push(twHigh(ind,chip).score);low.push(twLow(ind,chip).score);
+      high.push(twHigh(ind,chip).score);low.push(null);
     }else if(info.kind==="crypto"){
       var fng=null;
       for(var d=date;d>=isoDaysAgo(500);){

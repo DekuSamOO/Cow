@@ -445,7 +445,9 @@ def _resolve_ath_ref_v2(current_price: float, df: Optional[pd.DataFrame], curren
                         current_cycle_idx: int, prev_ath: float, time_season: str,
                         market_state: Dict[str, Any]):
     """v2 的 ath_ref 選擇（design §3，廢除 v1 的 best_cycle_ath>current×1.05 全域魔數規則）。
-    僅在 forecast_type=='bear_bottom' 時呼叫。除 T-spring 左尾情境外，一律用「當前週期
+    呼叫端：forecast_price 的 bear_bottom 象限，以及 project_bear_bottom（任何季節都會呼叫）。
+    ⚠️ 已知限制：春季（減半後 12 個月內）現價在本輪高點 5% 以內時仍退回上一輪 ATH，
+    熊底估計照樣會跳；下次發作是 2028 減半後，改法會連動 forecast_price，待拍板。除 T-spring 左尾情境外，一律用「當前週期
     ATH（實算與已知取 max）」——頂已印出/未確認皆錨當前週期，v1 的模糊 1.05 門檻只保留
     給 spring×bear 這個「當前週期尚無有意義高點」的情境（用同一道 1.05 檢查判斷「有意義」）。
     回傳 (ath_ref, ath_ref_label)。"""
@@ -539,15 +541,30 @@ def _current_cycle_known_peak_mult(cycle_idx: int) -> Optional[float]:
     return None
 
 
+def _config_season_engine() -> str:
+    """config.SEASON_ENGINE；讀不到退 "v1"（forecast_price 與 project_bear_bottom 共用）。"""
+    try:
+        from config import SEASON_ENGINE
+        return SEASON_ENGINE
+    except Exception:
+        return "v1"
+
+
 def project_bear_bottom(current_price: float, df: Optional[pd.DataFrame] = None,
                         as_of: Optional[datetime] = None,
-                        market_state: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                        market_state: Optional[Dict[str, Any]] = None,
+                        season_engine: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     熊市底部「原始投影」——不受當前季節影響，永遠回傳「若形成熊底會落在哪」。
     為 forecast_price（熊市分支）與 bottom_floors 的**單一真實來源**，杜絕兩邊漂移。
 
     market_state 可由呼叫端（如 forecast_price）傳入已算好的結果以複用，避免重複
     跑 analyze_market_state（含 rolling(200)）；為 None 時內部自算。
+
+    season_engine（"v1"|"v2"，None 讀 config）只決定 **ath_ref 怎麼選**：v2 走
+    `_resolve_ath_ref_v2`，v1 保留舊的 1.05 門檻（回滾用）。2026-12-25 前本函式一律走
+    v1 規則：現價離本輪高點 5% 以內（或創新高）時會退回**上一輪** ATH，熊底估計突然
+    掉一截，且與 forecast_price 的 v2 錨不同（春季仍會跳，見 `_resolve_ath_ref_v2`）。季節判定仍不影響本函式（observe 照算）。
 
     回傳 dict:
       ath_ref / ath_ref_label
@@ -585,7 +602,15 @@ def project_bear_bottom(current_price: float, df: Optional[pd.DataFrame] = None,
     cycle_candidates = [v for v in (known_cycle_ath, cycle_ath_ms) if v]
     best_cycle_ath = max(cycle_candidates) if cycle_candidates else 0
 
-    if best_cycle_ath and best_cycle_ath > current_price * 1.05:
+    if season_engine is None:
+        season_engine = _config_season_engine()
+
+    if season_engine == "v2":
+        ath_ref, ath_ref_label = _resolve_ath_ref_v2(
+            current_price, df, current_halving, current_cycle_idx, prev_ath,
+            season_info["season"], market_state,
+        )
+    elif best_cycle_ath and best_cycle_ath > current_price * 1.05:
         ath_ref = best_cycle_ath
         if cycle_ath_ms and cycle_ath_ms >= (known_cycle_ath or 0):
             ath_ref_label = f"當前週期實算 ATH ${cycle_ath_ms:,.0f}"
@@ -669,11 +694,7 @@ def forecast_price(current_price: float, df: Optional[pd.DataFrame] = None, as_o
     market_state = analyze_market_state(current_price, df, current_halving)
 
     if season_engine is None:
-        try:
-            from config import SEASON_ENGINE as _cfg_engine
-        except Exception:
-            _cfg_engine = "v1"
-        season_engine = _cfg_engine
+        season_engine = _config_season_engine()
 
     v2_state = None
     if season_engine == "v2":
@@ -802,7 +823,8 @@ def forecast_price(current_price: float, df: Optional[pd.DataFrame] = None, as_o
         else:
             # v1.4：熊底投影改由 project_bear_bottom 單一真實來源產出（ath_ref 解析 +
             #       bottom_mult 週期趨勢外插），forecast_price 與 bottom_floors 共用、杜絕漂移。
-            bb            = project_bear_bottom(current_price, df, as_of, market_state=market_state)
+            bb            = project_bear_bottom(current_price, df, as_of, market_state=market_state,
+                                                season_engine="v1")
             ath_ref       = bb["ath_ref"]
             ath_ref_label = bb["ath_ref_label"]
             bm_point      = bb["bottom_mult_point"]
