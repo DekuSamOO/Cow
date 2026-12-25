@@ -401,3 +401,76 @@ def test_forecast_v1_not_affected_by_config_v2():
     finally:
         sf.project_bear_bottom, sf._derive_real_season = orig, keep
     assert seen == ["v1"] and fc["ath_ref"] == 60_000.0
+
+
+# ---------------------------------------------------------------------------
+# 春季（減半後 12 個月內）的錨＝兩輪高點取大（2026-12-25，v3.81）
+# ---------------------------------------------------------------------------
+
+def _spring_df(path, prev_peak=60_000.0):
+    """上一輪高點 prev_peak，減半日起逐日收盤為 path。"""
+    prev = pd.Series(30_000.0, index=pd.date_range("2020-06-01", "2024-04-18", freq="D"))
+    prev[pd.Timestamp("2021-11-10")] = prev_peak
+    cur = pd.Series([float(x) for x in path], index=pd.date_range(_H4, periods=len(path), freq="D"))
+    return pd.DataFrame({"close": pd.concat([prev, cur])})
+
+
+@pytest.fixture
+def _no_known_ath(monkeypatch):
+    """拿掉寫死的本輪 ATH：春季當下還不知道它，留著會蓋掉合成資料的高點。"""
+    import core.season_forecast as sf
+    monkeypatch.setattr(sf, "CYCLE_HISTORY", [
+        {**c, "ath_price": None} if c["halving"] == _H4 else c for c in sf.CYCLE_HISTORY])
+
+
+def _spring_anchors(path, engine="v2"):
+    df = _spring_df(path)
+    days = df.index[df.index >= pd.Timestamp(_H4)]
+    return [project_bear_bottom(float(df["close"][d]), df.loc[:d], d.to_pydatetime(),
+                                season_engine=engine)["ath_ref"] for d in days]
+
+
+def test_spring_anchor_does_not_flip_around_five_percent(_no_known_ath):
+    """本輪高點 100,000 之後在 5% 門檻上下擺盪：錨不動。v1 規則會在兩輪高點間來回翻。"""
+    path = [50_000, 80_000, 100_000, 94_000, 96_000, 94_000, 96_000]
+    assert _spring_anchors(path) == [60_000, 80_000] + [100_000] * 5
+    assert _spring_anchors(path, "v1")[2:] == [60_000, 100_000, 60_000, 100_000, 60_000]
+
+
+def test_spring_pullback_below_previous_high_keeps_previous_cycle(_no_known_ath):
+    """本輪高點 50,000 低於上一輪 60,000：回檔 10% 不該讓錨掉到 50,000。"""
+    path = [48_000, 50_000, 45_000, 49_000]
+    assert _spring_anchors(path) == [60_000] * 4
+    df = _spring_df(path)
+    label = project_bear_bottom(49_000.0, df, df.index[-1].to_pydatetime(), season_engine="v2")["ath_ref_label"]
+    assert "前一週期 ATH $60,000" in label
+
+
+def test_spring_anchor_crosses_previous_high_without_jump(_no_known_ath):
+    """越過上一輪高點那天連續銜接，之後回檔也不退。"""
+    assert _spring_anchors([59_900, 60_000, 60_100, 40_000]) == [60_000, 60_000, 60_100, 60_100]
+
+
+def test_spring_intraday_new_high_uses_current_price(_no_known_ath):
+    """盤中新高（日線還沒收）：錨是現價，說明文字的金額也要是現價。"""
+    df = _spring_df([50_000, 59_000])
+    b = project_bear_bottom(61_000.0, df, df.index[-1].to_pydatetime(), season_engine="v2")
+    assert b["ath_ref"] == 61_000.0 and "$61,000" in b["ath_ref_label"]
+
+
+def test_summer_uses_current_cycle_even_if_below_previous(_no_known_ath):
+    """取大只限春季：入夏後本輪高點 50,000 低於上一輪 60,000，仍錨本輪。"""
+    path = [48_000, 50_000] + [45_000] * 400
+    anchors = _spring_anchors(path)
+    assert anchors[360] == 60_000 and anchors[-1] == 50_000
+
+
+def test_spring_forecast_and_floor_share_anchor(monkeypatch, _no_known_ath):
+    """forecast_price 的春季熊底格與 bottom_floors 用的投影同一個錨。"""
+    import core.season_forecast as sf
+    monkeypatch.setattr(sf, "_derive_market_axis", lambda *a, **k: ("bear", None))
+    df = _spring_df([48_000, 50_000, 39_000])
+    as_of = df.index[-1].to_pydatetime()
+    fc = forecast_price(39_000.0, df, as_of=as_of, season_engine="v2")
+    assert fc["forecast_type"] == "bear_bottom" and fc["ath_ref"] == 60_000
+    assert project_bear_bottom(39_000.0, df, as_of, season_engine="v2")["ath_ref"] == 60_000

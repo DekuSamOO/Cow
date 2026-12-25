@@ -446,26 +446,28 @@ def _resolve_ath_ref_v2(current_price: float, df: Optional[pd.DataFrame], curren
                         market_state: Dict[str, Any]):
     """v2 的 ath_ref 選擇（design §3，廢除 v1 的 best_cycle_ath>current×1.05 全域魔數規則）。
     呼叫端：forecast_price 的 bear_bottom 象限，以及 project_bear_bottom（任何季節都會呼叫）。
-    ⚠️ 已知限制：春季（減半後 12 個月內）現價在本輪高點 5% 以內時仍退回上一輪 ATH，
-    熊底估計照樣會跳；下次發作是 2028 減半後，改法會連動 forecast_price，待拍板。除 T-spring 左尾情境外，一律用「當前週期
-    ATH（實算與已知取 max）」——頂已印出/未確認皆錨當前週期，v1 的模糊 1.05 門檻只保留
-    給 spring×bear 這個「當前週期尚無有意義高點」的情境（用同一道 1.05 檢查判斷「有意義」）。
+    一律用「當前週期 ATH（實算、已知、現價取 max）」。唯一例外是春季（減半後 12 個月內）：
+    本輪高點還沒超過上一輪 ATH 時，用上一輪 ATH——等同兩輪高點取大，所以以日收盤計，
+    錨在春季內只升不降，也不隨現價離高點遠近來回切換（舊版用 1.05 判斷，2020-21 春季 37 天
+    單日變動逾 5%）。
+    ⚠️ 已知限制：滿 12 個月時本輪高點若仍低於上一輪，春轉夏那天錨會一次換成較低的本輪高點
+    （2020、2024 兩輪都在春季內就超過，沒發生）。不延長到夏季之後：bottom_mult 的定義是
+    熊底÷**同一輪** ATH，長期掛在上一輪高點會高估熊底。
     回傳 (ath_ref, ath_ref_label)。"""
     known_cycle = next((c for c in CYCLE_HISTORY if c["halving"] == current_halving), None)
     known_cycle_ath = known_cycle["ath_price"] if known_cycle and known_cycle["ath_price"] else None
     cycle_ath_ms = market_state.get("cycle_ath", 0)
     cycle_candidates = [v for v in (known_cycle_ath, cycle_ath_ms) if v]
-    best_cycle_ath = max(cycle_candidates) if cycle_candidates else 0
+    cycle_high = max(cycle_candidates) if cycle_candidates else 0
 
-    has_meaningful_ath = bool(best_cycle_ath and best_cycle_ath > current_price * 1.05)
+    # 現價可能高於最高收盤（盤中新高、日線還沒收），或本輪高點缺值：一律至少取現價。
+    best_cycle_ath = max(cycle_high, current_price)
 
-    if time_season == "spring" and not has_meaningful_ath:
-        return prev_ath, f"前一週期 ATH ${prev_ath:,.0f}（當前週期尚無有意義高點，左尾情境）"
+    if time_season == "spring" and best_cycle_ath <= prev_ath:
+        return prev_ath, f"前一週期 ATH ${prev_ath:,.0f}（本輪高點尚未超過上一輪）"
 
-    if not has_meaningful_ath:
-        # 非 spring 情境下當前週期 ATH 仍不明確（極早期）——退化用現價本身避免除零/負數，
-        # 這是邊界防呆非常態路徑（正常情況下能觸發 bear_bottom 象限時 ATH 必已印出）。
-        best_cycle_ath = max(best_cycle_ath, current_price)
+    if best_cycle_ath > cycle_high:
+        return best_cycle_ath, f"當前週期新高（現價）${best_cycle_ath:,.0f}"
 
     if cycle_ath_ms and cycle_ath_ms >= (known_cycle_ath or 0):
         label = f"當前週期實算 ATH ${cycle_ath_ms:,.0f}"
@@ -564,7 +566,7 @@ def project_bear_bottom(current_price: float, df: Optional[pd.DataFrame] = None,
     season_engine（"v1"|"v2"，None 讀 config）只決定 **ath_ref 怎麼選**：v2 走
     `_resolve_ath_ref_v2`，v1 保留舊的 1.05 門檻（回滾用）。2026-12-25 前本函式一律走
     v1 規則：現價離本輪高點 5% 以內（或創新高）時會退回**上一輪** ATH，熊底估計突然
-    掉一截，且與 forecast_price 的 v2 錨不同（春季仍會跳，見 `_resolve_ath_ref_v2`）。季節判定仍不影響本函式（observe 照算）。
+    掉一截，且與 forecast_price 的 v2 錨不同。季節判定仍不影響本函式（observe 照算）。
 
     回傳 dict:
       ath_ref / ath_ref_label
