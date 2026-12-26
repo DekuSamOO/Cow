@@ -7,7 +7,7 @@ Tab 2: 波段狙擊 — Antigravity v4 核心策略引擎
     Row 1: K線 (90日) + EMA20 + Bollinger Bands + 進場甜蜜點高亮 + 動態防守線
     Row 2: RSI_14 + 超買/超賣線 + 50 中線
     Row 3: MACD 直方圖 + Signal Line (趨勢動能確認)
-- [Task #7] Session State 快取：圖表按 (btc.index[-1], len(btc), exit_ma) hash 快取
+- [Task #7] Session State 快取：圖表按 (最後一根時間＋OHLC, len(btc), exit_ma) hash 快取
 - 卡片化 UI 升級與 CEX 資金流向防呆處理
 """
 # 關閉 SSL 驗證警告，避免本地端公司網路環境報錯
@@ -40,8 +40,12 @@ def _ma_label(col_key: str) -> str:
 
 
 def _make_swing_cache_key(btc: pd.DataFrame, exit_ma_key: str) -> str:
-    """Tab 2 圖表快取鍵，基於 BTC 最後一筆時間戳、總長度與出場均線選擇"""
-    last_idx = str(btc.index[-1]) if not btc.empty else "empty"
+    """Tab 2 圖表快取鍵：最後一根的時間與 OHLC（盤中會變）、總長度、出場均線選擇"""
+    if btc.empty:
+        last_idx = "empty"
+    else:
+        last = btc.iloc[-1]
+        last_idx = "|".join([str(btc.index[-1])] + [str(last.get(c)) for c in ("open", "high", "low", "close")])
     raw = f"{last_idx}|{len(btc)}|{exit_ma_key}"
     return hashlib.md5(raw.encode()).hexdigest()[:16]
 
@@ -374,16 +378,11 @@ def render(btc, curr, funding_rate, proxies,
         st.markdown(CARD_STYLE, unsafe_allow_html=True)
         st.subheader("B. 智能進出場 (Entries & Exits)")
         
-        # 修正 CEX 資金流向防呆處理 (0 的情況)
+        # 這個數字是 service/mock.py 用「漲跌幅 × 亂數」湊的，不是交易所資料 → 標明模擬、不給吸籌／拋壓判讀
         cex_flow = proxies.get('cex_flow', 0)
-        cex_status = "⚠️ 數據暫不可用" if cex_flow == 0 else ("交易所淨流出 (吸籌)" if cex_flow < 0 else "交易所淨流入 (拋壓)")
-        st.metric(
-            "CEX 資金流向 (24h Proxy)", 
-            f"{cex_flow:+.0f} BTC", 
-            cex_status,
-            delta_color="normal" if cex_flow <= 0 else "inverse",
-        )
-        
+        st.metric("CEX 資金流向（模擬，非真實資料）", f"{cex_flow:+.0f} BTC",
+                  "由漲跌幅推估，勿作判斷", delta_color="off")
+
         m_col1, m_col2 = st.columns(2)
         m_col1.metric("EMA 20 (進場線)", f"${ema_20:,.0f}", f"乖離率 {dist_pct:.2f}%")
         m_col2.metric(f"{_ma_label(exit_ma_key)} (防守線)", f"${stop_price:,.0f}")
@@ -403,7 +402,7 @@ def render(btc, curr, funding_rate, proxies,
     with logic_col2:
         st.markdown(CARD_STYLE, unsafe_allow_html=True)
         st.subheader("C. 動態止損 & 清算地圖")
-        st.caption("🔥 鏈上清算熱區 (Liquidation Clusters)")
+        st.caption("清算熱區（模擬：固定取現價 +2%／−2%／+5%，非真實清算資料）")
         for heat in proxies.get('liq_map', []):
             st.markdown(f"- **${heat['price']:,.0f}** ({heat['side']} {heat['vol']})")
 

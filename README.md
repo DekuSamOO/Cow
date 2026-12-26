@@ -57,7 +57,7 @@ core/
   relative_high.py    相對高點（逃頂雷達）單一真實來源：Layer A 五維逃頂評分(0-100，合約/技術/鏈上/情緒/總經) + Layer B 長週期大頂 + 高點價位錨；常數 WEIGHTS/FUNDING_ANN_YELLOW(過熱起點 30%)/FUNDING_ANN_RED(滿分線 50%，2026-06 以幣安資費史回歸重校) 供 BTC_WATCH path import，無 Streamlit 依賴
   relative_low.py     相對底部（抄底雷達）單一真實來源：六維抄底評分(0-100，長週期深跌25/合約超冷20/技術回穩20/情緒恐慌15/鏈上16〔ETF 6＋SOPR 4＋MVRV-Z 6〕/總經10，理論總和 106、clamp 到 100，權重經 relative_low_backtest 拍板)；compute_relative_low_score/relative_low_meta 供 BTC_WATCH path import，無 Streamlit 依賴。**分級六級（2026-08-26）**：≥56 強力抄底／≥54 明確低估／≥45 偏冷觀察／≥26 中性／6~25 無底部訊號〔**此段未經驗證**〕／**≤5 `⛔ 實證否決區`**——最低級是本雷達**唯一通過獨立驗收的用法**（`LOW_VETO_VALIDATED=5`）：BTCUSDT 設計端否決 31.3% 的日子、其後 180 日中位 +1.3% vs 未否決 +27.5%（p=2.0e-07），獨立驗收改測**非 BTC 幣對**（ETH −15.6%／SOL −16.3%／BNB −11.8%／XRP −32.5%，**4/4 方向一致**）。⚠️ 這是**否決條件不是進場條件**；6~25 刻意分開顯示，合併會讓兩段看起來證據力相同
   trend_direction.py  趨勢方向（波段雷達第三軸）單一真實來源：四維**有號**評分（均線結構±40/MACD±30/斜率±15/ADX±15）→ 淨分 [-100,+100]，ADX<20 方向三維打 0.6 折防盤整假突破；compute_trend_score/trend_meta/compute_trend_direction 供 dashboard/BTC_WATCH/LINE 共用，無 Streamlit 依賴
-  radar_replay.py     三雷達歷史每日分數回放（逐日重放逃頂/抄底/趨勢分數，DIV_WINDOW 視窗切片避免 O(n²)）+ threshold_forward_stats（門檻向上跨越事件 → 其後 60 日報酬分布，±18% 命中定義與權重擬合一致、cooldown 防重複計數）；僅用歷史可得輸入（OI/ETF/SOPR/BTC.D/總經與線上灰燈一致給 0 → 分數為保守下界），無 Streamlit 依賴
+  radar_replay.py     三雷達歷史每日分數回放（逐日重放逃頂/抄底/趨勢分數，REPLAY_WINDOW＝365 日視窗切片避免 O(n²)；抄底另餵資費與 F&G 歷史，與線上同算法）+ threshold_forward_stats（門檻向上跨越事件 → 其後 60 日報酬分布，±18% 命中定義與權重擬合一致、cooldown 防重複計數、未滿 60 日的事件不計）；僅用歷史可得輸入（OI/ETF/SOPR/BTC.D/總經與線上灰燈一致給 0 → 分數為保守下界），無 Streamlit 依賴
   action_ensemble.py  三軸合成行動建議**單一真實來源**（dashboard tab_macro_compass／LINE 推播／BTC_WATCH／watcher 共用，杜絕漂移）：compute_composite_action（趨勢方向 × 逃頂 × 抄底 → 11 種行動 + 建議倉位區間【專家設定，未擬合】；選填第 4 參數 cycle_score≥22「跌破2年均×0.8 且 跌破200週均」視同明確低估，補強即時 low 被 OI/ETF/SOPR 缺項拉低時的底部辨識，2 年回測歸納見 scripts/backtest_composite.py）；compute_trend_stance（股票/無衍生品標的精簡版：趨勢×短線動能 → 順勢持有/回檔/反彈/減碼/觀望）。邊界與 trend_meta/escape_top_meta/relative_low_meta/ESCAPE_ALERT_THRESHOLD 對齊，無 Streamlit 依賴。**2026-08-26 新增選填參數 `notes`**：依觸發分支（逃頂驅動／抄底驅動／純趨勢）回傳對應的 `confidence_note`——逃頂驅動的 TAKE_PROFIT/HOLD_TIGHTEN/REDUCE/FADE_RALLY 用的複合分數 train/holdout 符號會反轉（見 relative_high.py 檔頭），抄底驅動的 ADD/BOTTOM_FISH/WATCH_REVERSAL/ACCUMULATE 只有 ≤5 分否決區通過獨立驗收；crypto 呼叫端統一吃 `CRYPTO_ACTION_NOTES` 常數，不傳 `notes` 行為與舊版相同（向後相容）
   relative_high_tw.py 台股相對高點（逃頂雷達）純函數 v0.5〔2026-07-02 全市場 swing 回測拍板〕：七維（技術衰竭30/估值過高30/量能見頂18/槓桿過熱10/法人派發4/籌碼鬆動8＋疊加 量價背離8，核心六維 100＋弱維疊加，理論總分108 clamp 100），把加密專屬維度（funding/OI/鏈上）替換為台股對應（融資融券/三大法人/PE-PB絕對值/TDCC/成交量）+ `core.relative_universal` 通用量價訊號；技術維度複用 core/divergence、法人以近20日均量正規化。校準關鍵：估值 15→30（逃頂最強維，swing AUC PE 0.627/PB 0.640，絕對值大勝個股分位 0.452）、法人 25→10（雜訊 AUC 0.519）；量價背離 2026-07-02 回測 AUC 0.566 5→8 轉正式，**2026-11-20 查出該回測把成交量當收盤（bug），修正重跑 0.509 → 改標弱維、權重 8 不動**；結構轉折 AUC 0.483（雜訊/微反）移除不計分（純函數仍在 relative_universal 供美股用）。`WEAK_DIMS_HIGH_TW`=(leverage,institution,tdcc,vol_price) 標 AUC<0.55 弱維、`UNFITTED_DIMS_HIGH_TW`=()（已無未擬合維）。量能維吃 `vol_pctile`（**近 `VOL_WINDOW`=5 日均量**的個股 expanding 分位；2026-08-10 `scripts/tw_volwindow_calib.py` 以 2079 檔／446 萬列／OOS≥2024 掃描 1/3/5/10/20 日視窗，逃頂 AUC 0.648/0.650/0.648/0.646/0.638、抄底側全 ≤0.521 無雙向混淆——**5 日不是更準而是更穩**，單日一根爆量即跳滿格隔天掉光，10/20 日則稀釋訊號；不取名目最高的 3 日，+0.002 屬雜訊）。`compute_relative_high_tw(..., forming_last=)` 供 live 盤中排除未結算今日棒，量能/量價/法人均量三個吃「量」的維度改用已結算日，回測腳本不傳此參數故 PiT 口徑不變。量能顯示用 `vol_snapshot`（純顯示不計分，回 `{ma, pctile, ratio, ref_window, n_pop, pop_start}`；`pop_start` 為母體首筆日期，v3.75）與 `vol_pctile` 共用 `_vol_series`（清洗）＋ `_vol_population`（母體＝歷史每日的同口徑 N 日均量）兩個單一出口——`n_pop` 直接取母體長度而非另立公式推導，畫面標的「共 N 筆」不可能與實際排名母體對不上。compute_relative_high_tw + relative_high_tw_meta，供 watcher 台股分支 import
   relative_low_tw.py  ⛔ **2026-12-25 撤下、只供回測腳本**（重驗總分 AUC 0.486）。台股相對底部（抄底雷達）純函數 v0.4〔2026-07-02 全市場 swing 回測拍板＋反指標維移除〕：四維（槓桿清洗40/技術回穩30/法人吸籌20/估值深跌10，總分恰 100）；鏡像 relative_high_tw。校準關鍵：槓桿 20→30→40（抄底最強維，融資斷頭清洗 swing 真底vs假底 AUC 0.564）、技術回穩 25→30、估值 25→10（雜訊 AUC 0.45，台股便宜≠反彈＝價值陷阱，與加密「底部靠估值」相反）。2026-07-02 三項處置：大戶吸籌（TDCC）AUC 0.422（方向反）整維移除、量價背離/結構轉折抄底 AUC 0.500/0.516（雜訊）移除，釋出的 15 分用 `rescale_dim` 重配給最強兩維（不動內部分級）。**台股底部與加密非對稱：頂部靠估值貴、底部靠融資清洗。** PE/PB 用絕對值分級，`WEAK_DIMS_LOW_TW`=(institution,valuation)、`UNFITTED_DIMS_LOW_TW`=()（已無未擬合維）。compute_relative_low_tw + relative_low_tw_meta。⛔ **2026-08-26 端到端重驗：四維全數無訊號，不得作為進場依據**（`tests/tw_low_dim_audit.py`，14 檔合併 n=30,955 日）——leverage 0.490／technical 0.509／institution 0.489／valuation 0.480、總分 AUC 0.486，端到端 lift 在 15/30/45/55/65/75 六個門檻全部落在 0.96~1.15x。與上述 0.564 衝突的原因是**標籤口徑**：舊校準用固定 ±18%（台股個股僅 0.8~1.3σ），改用波動標準化後訊號消失。**舊數字不是算錯，是問錯問題。** 不重配權重——四維都沒訊號
@@ -72,7 +72,7 @@ core/
   swing_signals.py    Antigravity 波段進場（`compute_entry_mask`，5 合 1 過濾）／出場防守線（`compute_exit_mask`）布林遮罩，strategy/swing.py 與 walkforward_backtest.py 共用
   pit_ladder.py       PiT 滾動分位階梯單一來源（2026-08-25 立，動機見 tests/radar_subitem_audit.py）
   data_sources.py     `FallbackChain` 資料源依序備援鏈（`build_btc_history_chain`／`build_btc_stitch_chain` 供 service/market_data 使用）
-  http_client.py      `safe_get`／`safe_post` 統一請求封裝（自動重試、超時控制、User-Agent）
+  http_client.py      `safe_get`／`safe_post` 統一請求封裝（自動重試、超時控制、User-Agent；POST 預設只重試連線未建立，見 `safe_post` 說明）
   backtest_robustness.py 回測穩健性指標純函數（Deflated Sharpe Ratio、Monte Carlo），對治 UI 滑桿人肉 grid search 過擬合
 
 service/
@@ -97,7 +97,7 @@ service/
   overview.py         今日大盤速覽指標降級解析（主流程與 fragment 共用 helper，含 funding/tvl is_real 旗標）
   news.py             加密新聞多來源聚合去重（CryptoCompare/Cointelegraph/CoinDesk/Decrypt + CoinGecko 24h 熱搜）；_is_btc_crypto 嚴格過濾，只留比特幣/加密大盤、剔除山寨幣個別新聞
   news_i18n.py        Gemini 批次中文化（標題＋小結＋情緒）+ db/news_i18n.json 持久化快取（翻過不重翻）
-  bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取，純資料層
+  bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取（各指標分開記時間），純資料層
   market_snapshot.py  每日市場快照（OI U本位+幣本位加總、BTC.D、資金費率、價格落地 db/market_snapshot.json）；自建合約/情緒歷史供逃頂雷達算 OI 分位/BTC.D 趨勢，純資料層
   etf_flow.py         美國現貨 BTC ETF 每日淨流量真實值（Farside read_html 解析）；抓得到更新 db/etf_flow.json，最新交易日沒出齊（有基金還是「-」）先不採用；403 時回退快取（雲端讀 repo 內 db pattern），供逃頂「鏈上派發」維度；summary 含 stale_days（最新一筆距今天數，>5 天 Flex 顯示資料過舊警示）
   ohlc_universal.py   通用 OHLC 資料層（watcher.py 與 scripts/universal_watch_poc.py 共用單一來源）：classify_symbol 自動判市場（純數字4-6碼／`.TW`／`.TWO`→台股／海外交易所後綴〔`.L`／`.HK`／`.T` 等，白名單 `_INTL_SUFFIXES`〕→海外股 `intl_stock`、代號原樣送 Yahoo／含USDT/USD→幣安幣對〔幣別須非空：單獨 `USD` 為美股、單獨 `USDT`／`-USD` 拋 ValueError，v3.75〕／其餘→美股〔class share `BRK.B`→`BRK-B`〕，BTC 各寫法標 is_btc=True）；fetch_ohlc 直連 Yahoo v8 chart JSON（不用 yfinance 套件，避公司 IP 429 + crumb/SSL），同端點吃幣對/美股/台股日線。台股 `.TW`（上市）查無資料自動改試 `.TWO`（上櫃 Yahoo 後綴）—— classify 無法離線預知上市/上櫃，故於 fetch 層解析；成功即 break（上市股不浪費第二次請求），全候選失敗才 `RuntimeError(... from last_err)` 保留原始錯誤（多候選時暫時性錯誤優先於 404 保留，免得「上市逾時＋上櫃 404」被判代號無效，v3.75）。`fetch_live_quote` 除 price/ts/prev_close 外新增回傳 `volume`（meta.regularMarketVolume，同一次請求內、零額外網路成本，供 watcher 即時成交量/週轉率顯示）。`fetch_quote_meta(yahoo_symbol)` 回**整份 meta**（名稱/交易所/幣別等 `fetch_live_quote` 四個鍵之外的欄位），供 `scripts/stock_profile.py` 取基本資料——原本該檔自己複製一份請求迴圈並跨模組 import 私名 `_session`/`_tw_candidates`/`_YF_CHART`（與稽核 W-7 同一個錯），候選清單/UA/`_RESOLVED` 語意的正本只能有一份；本函式刻意**不寫 `_RESOLVED`**（成功條件只是「拿得到 meta」，比其餘兩支寬鬆，用它釘選候選會讓後續請求先試一個只有殼的 symbol）。**效率（2026-07-04 稽核批2）**：`_RESOLVED` resolved symbol 快取——上櫃股解析成功一次後直打 `.TWO`，不再每 60s 刷新都先吃一發注定 404 的 `.TW`（暫時性失敗不清快取）；`_session` 改模組級 lazy 單例（連線重用，60s 輪詢不重做 TCP+TLS 握手，公司 SSL 攔截環境握手更貴）。`is_daily_bar_forming(last_bar_date, is_tw, now=, is_crypto=)` 判斷最後一根是否為「今日進行式」（供 watcher 日線顯示與量能口徑共用）：股票需「交易時段中 ＆ 最後一根＝今天」；`is_crypto=True` 走 **UTC 日界且不看時段**（幣對 24/7 無收盤，套美股時段會讓每天 17.5 小時把仍在累積的今日棒當成已結算）。`trading_session(meta)` 從 Yahoo meta 的 `exchangeTimezoneName`＋`currentTradingPeriod.regular` 轉出交易所當地時段（LSE 08:00–16:30），`is_daily_bar_forming`／`live_quote_freshness` 帶 `session=` 時改用它判盤中，不給則行為不變
@@ -215,6 +215,7 @@ tests/
   test_tw_chip_fiscal_revenue.py tw_chip 財報基期與月營收（民國轉換、上市→上櫃 fallback、失敗退回舊快取；requests 全 mock）
   test_tw_chip_margin_ratio.py tw_chip 大盤融資維持率（get_market_margin_ratio；TWSE 全 mock）
   test_tw_universal_vp_parity.py tw_universal_backtest 批次量價分數須與生產函式逐列一致（2026-11-20 立）
+  test_yoryoku_20261226_fixes.py 2026-12-26 抓蟲清單修正回歸（38 項，全離線；推播、資料新鮮度、顯示、回測）
   test_watcher_mmr_line.py    watcher._mmr_line 台股面板「大盤融資維持率」一列的顯示（純字串）
   test_wrap_display.py        BTC_WATCH._wrap_display 續行縮排自動偵測
   core/test_indicators.py     core/indicators.calculate_technical_indicators 單元測試
@@ -520,6 +521,36 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.82 (2026-12-26)
+
+抓蟲清單修正。評分權重、警報門檻、進出場規則都沒改。
+
+**推播與排程**
+- **fix(notify)**: 推播逾時不再重複送。`safe_post` 預設只在「連線都沒建立」時重試；LINE 帶 `X-Line-Retry-Key`，逾時與 5xx 可安全重送，回 409 視為已送達；4xx 不重試。Telegram 沒有去重機制，逾時就不重送。**剩下的限制**：卡片送失敗會改送文字版，那是另一則訊息，卡片其實已送達時仍可能收到兩則
+- **fix(notify)**: 週報「本週漲跌」改以 7 天前的收盤為基準。舊版用最近 7 筆的第一筆收盤，漏掉週一當天的漲跌
+- **fix(notify)**: 現價抓不到時是空值，不再是 0；K 線抓不到時仍保留現價，只看現價的哨兵照常判斷
+- **fix(collector)**: 每日自動 commit 只含 `db/`，不會把別人已 staged 的檔一起推上公開 repo
+
+**資料新鮮度**
+- **fix(data)**: 本地庫只到前天時，昨天那根日線一併重抓。舊版沿用昨天盤中存下的未收盤值
+- **fix(onchain)**: `bottom_metrics` 五個指標各自記抓取時間。舊版只要一個成功就整份算新鮮，失敗的會連續多天停在舊值；失敗的改為 2 小時後再試
+- **fix(onchain)**: 資費歷史超過 12 小時沒更新、或近 400 天內有缺口，就補抓並與舊值合併（舊版只有空的才抓）；SQLite 快取改用 ISO8601 解析，舊版遇到帶毫秒的結算時間會整張讀不出來
+- **fix(snapshot)**: 有快照但 OI 是空的日子也會回補；同日重跑抓不到的欄位沿用當天稍早的值
+- **fix(watcher)**: 台股籌碼單一來源抓不到時沿用上一輪（最多 7 天），畫面標出用的是哪天的，5 分鐘後重試
+
+**顯示**
+- **fix(risk)**: 停損、支撐、壓力依現價決定小數位數，低價股與小市值幣不再被取整；BTC 的顯示不變
+- **fix(macro)**: 總經頁的逃頂資費改用日均值，與抄底段、LINE、BTC_WATCH 一致
+- **fix(dual)**: 雙幣頁的機會成本改用與定價相同的 DeFiLlama 利率。舊版是 5%±0.5 的亂數
+- **fix(swing)**: 「CEX 資金流向」「清算熱區」標明是模擬值，不再給吸籌／拋壓判讀；盤中價格變動時圖表會更新
+
+**回測與研究腳本**（線上訊號不受影響）
+- **fix(replay)**: 抄底分數回放改餵滿 365 天視窗與資費、F&G 歷史，和線上同一套算法；門檻統計剔除還沒滿期的事件，另列「未滿期」。`alert_threshold_calib`（基準率同步剔除未滿期）、`position_calib` 重跑的數字會變
+- **fix(walkforward)**: 進階出場的時間停損與均線停損原本永遠輪不到，現在會生效（時間停損的報酬只扣出場成本，進場成本已含在進場價），進階模式的回測數字因此變差；沒有交易時頁面不再出錯。預設的簡化模式不變
+- **fix(dual)**: 雙幣回測從指標齊全的第一天開始，權益曲線不再整條空值
+- **fix(tw)**: `per_stock_pctile` 沒有本益比的日子不再算成「史上最便宜」；`tw_position_calib` 的視窗加長到與 watcher 相同的 10 年
+- **test**: 新增 `tests/test_yoryoku_20261226_fixes.py`（38 項，全離線），逐檔退回舊碼都會轉紅
 
 ### v3.81 (2026-12-25)
 

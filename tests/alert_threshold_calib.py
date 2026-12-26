@@ -72,7 +72,7 @@ def _baseline(close, mode):
     hits = 0; tot = 0
     for i in range(n - 1):
         fut = c[i + 1:i + 1 + HORIZON]
-        if not len(fut):
+        if len(fut) < HORIZON:      # 結果還沒走完的日子不計，與 threshold_forward_stats 同口徑
             continue
         tot += 1
         move = (fut.min() / c[i] - 1) if mode == "top" else (fut.max() / c[i] - 1)

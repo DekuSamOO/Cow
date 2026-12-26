@@ -84,7 +84,7 @@ def _build_floor_support_box(s):
         ("礦工電費", s["floor_miner_cost"]),
     ]
     rows = []
-    current_price = s.get("current_price", 0)
+    current_price = s.get("current_price") or 0
     for label, floor in items:
         if floor is None or current_price <= 0:
             continue
@@ -699,7 +699,7 @@ def _build_bottom_eval_box(s):
     be = s.get("bottom_eval")
     if not be or not be.get("estimates"):
         return None
-    cp = be.get("current_price") or s.get("current_price", 0)
+    cp = be.get("current_price") or s.get("current_price") or 0
 
     header = [
         {"type": "text", "text": "📉 最低價綜合評估", "color": "#2C3E50", "size": "sm", "weight": "bold"},

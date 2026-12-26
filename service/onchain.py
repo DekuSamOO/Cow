@@ -52,9 +52,10 @@ def fetch_aux_history():
     if stable is None or stable.empty:
         stable = _fetch_stablecoin_history()
 
-    # 補救：資金費率（非同步抓取）
-    if funding is None or funding.empty:
-        funding = _fetch_funding_rate_history()
+    # 補救：資金費率（非同步抓取）。過舊也要補：ccxt 那條路抓不到時會默默回 SQLite 舊快取，
+    # 只看「空不空」的話快取一旦建立就永遠停在那天
+    if _funding_is_stale(funding):
+        funding = _merge_funding(funding, _fetch_funding_rate_history())
         # [C-17] ccxt 路徑目前所有環境皆無法使用（SSL 攔截 / Streamlit Cloud 451），
         # 持久化寫回 SQLite 快取，避免每次啟動都要重新對外抓取
         if funding is not None and not funding.empty:
@@ -64,6 +65,37 @@ def fetch_aux_history():
                 logger.warning(f"[Funding] 寫回 SQLite 快取失敗: {e}")
 
     return _clean(tvl, "tvl"), _clean(stable, "stable"), _clean(funding, "funding")
+
+_FUNDING_STALE_H = 12      # 資費每 8 小時結算一次，超過 12 小時沒新值＝至少漏一筆
+
+
+_FUNDING_GAP_DAYS = 400    # 評分最多回看 365 天，這段內有缺口也要補
+
+
+def _funding_is_stale(df, now=None) -> bool:
+    """資費歷史要不要補抓：是空的、最後一筆太舊，或近 _FUNDING_GAP_DAYS 天內有超過 24 小時的缺口
+    （備援來源只給最近 100～200 筆，接在很舊的快取後面會留洞）。"""
+    df = _clean(None if df is None else df.copy(), "funding")
+    if df.empty:
+        return True
+    now = pd.Timestamp.now(tz="UTC").tz_localize(None) if now is None else now
+    if (now - df.index[-1]) > pd.Timedelta(hours=_FUNDING_STALE_H):
+        return True
+    recent = df.index[df.index >= now - pd.Timedelta(days=_FUNDING_GAP_DAYS)]
+    return bool((recent.to_series().diff() > pd.Timedelta(hours=24)).any())
+
+
+def _merge_funding(old, new) -> pd.DataFrame:
+    """舊快取＋新抓的（同一時點以新的為準）；其中一邊是空的就回另一邊。"""
+    old, new = _clean(old, "funding"), _clean(new, "funding")
+    if new.empty or old.empty:
+        return old if new.empty else new
+    # 不同來源的結算時間會差幾毫秒，先對齊到秒再去重
+    for d in (old, new):
+        d.index = d.index.round("s")
+    df = pd.concat([old, new])
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
 
 def _fetch_stablecoin_history():
     """

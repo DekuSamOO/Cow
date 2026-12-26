@@ -61,6 +61,17 @@ def safe_get(
         raise last_exception
     raise RuntimeError("Unknown error")
 
+def _post_retryable(exc: Exception, idempotent: bool, retry_statuses: tuple) -> bool:
+    """這次 POST 失敗能不能安全重送（規則見 safe_post）。"""
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.exceptions.HTTPError):
+        code = exc.response.status_code if exc.response is not None else None
+        return code in retry_statuses or (idempotent and code is not None and code >= 500)
+    return idempotent and isinstance(exc, (requests.exceptions.Timeout,
+                                           requests.exceptions.ConnectionError))
+
+
 def safe_post(
     url: str,
     *,
@@ -70,10 +81,19 @@ def safe_post(
     timeout: int = DEFAULT_TIMEOUT,
     retries: int = 2,
     backoff_factor: float = 0.5,
-    verify: Optional[bool] = None
+    verify: Optional[bool] = None,
+    idempotent: bool = False,
+    retry_statuses: tuple = (),
 ) -> requests.Response:
     """
     統一的 POST 請求封裝。
+
+    重試規則（2026-12-26，舊版所有錯誤都重試，逾時會把同一則推播送兩三次）：
+      idempotent=False（預設）：只重試「連線都沒建立」（ConnectTimeout）。讀取逾時、連線中斷、5xx
+        都可能是對方已經收下、只是回應沒回來，重送就會重複。
+      idempotent=True：呼叫端保證重送不會重複（例：LINE 帶 X-Line-Retry-Key、純查詢型 API）
+        → 逾時、連線錯誤、5xx 都重試。
+      4xx 一律不重試（重送結果不會變）；要例外就列在 retry_statuses（例：Gemini 的 429）。
     """
     _verify = verify if verify is not None else SSL_VERIFY
     _headers = headers or {}
@@ -93,12 +113,13 @@ def safe_post(
             return resp
         except requests.exceptions.RequestException as e:
             last_exception = e
-            if attempt < retries:
+            if attempt < retries and _post_retryable(e, idempotent, retry_statuses):
                 sleep_time = backoff_factor * (2 ** attempt)
                 logger.warning(f"[http_client] POST to {url} failed: {e}. Retrying in {sleep_time}s...")
                 time.sleep(sleep_time)
             else:
-                logger.error(f"[http_client] POST to {url} failed after {retries} retries: {e}")
+                logger.error(f"[http_client] POST to {url} failed after {attempt} retries: {e}")
+                break
                 
     if last_exception:
         raise last_exception

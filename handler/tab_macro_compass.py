@@ -275,7 +275,8 @@ def _render_escape_block(btc, curr, funding_rate, fng_val, realtime_data):
         ext = _gather_radar_externals(str(btc.index[-1]))
         rh = compute_relative_high(
             price, btc.iloc[-1], btc,
-            funding_8h=funding_rate,
+            # 計分用日均（同抄底段、LINE、BTC_WATCH）；取不到才用即時單筆
+            funding_8h=(_radar_funding_8h() if _radar_funding_8h() is not None else funding_rate),
             funding_ann_hist=_radar_funding_hist(),
             oi_stats=oi_stats,
             etf_summary=ext.get('etf'),

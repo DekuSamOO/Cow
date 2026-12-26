@@ -45,6 +45,7 @@ _THROTTLE_SEC      = 4.0    # 端點間隔，避開 bitcoin-data.com burst 限�
 _RATE_LIMIT_WAIT   = 20.0   # 遇 429 的長退避
 _MAX_429_RETRY     = 3
 _CACHE_MAX_AGE_H   = 12
+_FAIL_COOLDOWN_H   = 2      # 抓失敗但有舊值可用的指標，隔多久再試（避免每次呼叫都撞 429 長退避）
 
 
 def _load_json(path: str) -> dict:
@@ -90,33 +91,40 @@ def fetch_bottom_metrics(force: bool = False) -> dict:
     """
     回傳 {metric_key: {date_str: value}}（含 latest helper 由呼叫端取用）。
     新鮮快取（< _CACHE_MAX_AGE_H 小時）直接用，不打 API；force=True 強制重抓。
+
+    每個指標各記抓取時間（`_ts_by`）：舊版只有一個 `_ts`，五個端點成功一個就整份算新鮮，
+    失敗的那幾個要再等 12 小時才重試，可能連續多天停在舊值。
     """
     cache = _load_json(_CACHE)
-    fresh = (
-        not force
-        and cache.get("_ts")
-        and (time.time() - cache["_ts"]) < _CACHE_MAX_AGE_H * 3600
-        and all(k in cache for k in _ENDPOINTS)
-    )
-    if fresh:
-        return {k: cache[k] for k in _ENDPOINTS}
+    now = time.time()
+    ts_by = dict(cache.get("_ts_by") or {})
+    fail_by = dict(cache.get("_fail_by") or {})
 
-    result = {}
-    updated = False
-    for i, (key, (ep, vk)) in enumerate(_ENDPOINTS.items()):
+    def _due(key) -> bool:
+        if force or key not in cache:
+            return True
+        if now - ts_by.get(key, 0) < _CACHE_MAX_AGE_H * 3600:
+            return False
+        return now - fail_by.get(key, 0) >= _FAIL_COOLDOWN_H * 3600
+
+    due = [k for k in _ENDPOINTS if _due(k)]
+    result = {k: cache[k] for k in _ENDPOINTS if k in cache}
+    for i, key in enumerate(due):
         if i:
             time.sleep(_THROTTLE_SEC)
+        ep, vk = _ENDPOINTS[key]
         try:
             result[key] = _fetch_one(ep, vk)
-            updated = True
+            ts_by[key] = time.time()
+            fail_by.pop(key, None)
         except Exception as e:
             logger.warning(f"[bottom_metrics] {ep} 抓取失敗（{type(e).__name__}），回退快取")
-            if key in cache:
-                result[key] = cache[key]
+            fail_by[key] = time.time()
 
-    if updated:
+    if due:
         cache.update(result)
-        cache["_ts"] = time.time()
+        cache["_ts_by"], cache["_fail_by"] = ts_by, fail_by
+        cache.pop("_ts", None)      # 舊格式的單一時間戳：改版後第一次全部重抓，之後不再使用
         _save_json(_CACHE, cache)
 
     return result

@@ -24,7 +24,7 @@ import sys
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from tw_dim_backtest import auc, per_stock_pctile                    # noqa: E402
+from tw_dim_backtest import auc                                      # noqa: E402
 from tw_variant_backtest import _PANEL, _SPLIT, _REV, _W             # noqa: E402
 
 _MINP = 60
@@ -33,20 +33,18 @@ _WINDOWS = (1, 3, 5, 10, 20)
 
 def expanding_pctile(s: pd.Series, min_periods: int = _MINP) -> pd.Series:
     """個股 expanding 分位：count(歷史值 ≤ 當日值)/n，含當日、無 look-ahead。
-    語意等同 `tw_dim_backtest.per_stock_pctile` 的 `(w.iloc[-1] >= w).mean()`——`method="max"`
-    即「≤ 當日值的筆數」、`pct=True` 除以窗內非 NaN 筆數。
-    NaN 不入母體（rank 跳過），原版 apply 則讓 NaN 稀釋分母，故僅在無 NaN 欄兩者等價；
-    `_verify` 比對的 `Volume` 欄無 NaN，正是等價區間。"""
+    `method="max"` 即「≤ 當日值的筆數」、`pct=True` 除以窗內非 NaN 筆數（NaN 不入母體）；
+    `tw_dim_backtest.per_stock_pctile` 2026-12-26 起也是這個算法。"""
     return s.expanding(min_periods=min_periods).rank(method="max", pct=True)
 
 
 def _verify(df: pd.DataFrame) -> None:
-    """對排序後前三檔（固定、可重現）逐列比對本檔實作 vs 原版 expanding.apply。
+    """對排序後前三檔（固定、可重現）逐列比對 rank 寫法 vs 照定義逐窗計算（獨立寫法，不可改用同一支函式）。
     比對 `Volume`（無 NaN 欄）→ 兩者應完全一致（見 `expanding_pctile` 的 NaN 說明）。"""
     ids = sorted(df["Stock_ID"].unique())[:3]
     for sid in ids:
         sub = df[df["Stock_ID"] == sid].head(600)
-        ref = per_stock_pctile(sub, "Volume")
+        ref = sub["Volume"].expanding(min_periods=_MINP).apply(lambda w: (w.iloc[-1] >= w).mean(), raw=False)
         got = expanding_pctile(sub["Volume"])
         m = ref.notna() | got.notna()
         diff = float((ref[m].fillna(-1) - got[m].fillna(-1)).abs().max())

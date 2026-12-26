@@ -146,7 +146,9 @@ def _df_from_sqlite(table_name: str, index_col: str = 'date') -> pd.DataFrame:
                         df.rename(columns={c: index_col}, inplace=True)
                         break
             if index_col in df.columns:
-                df[index_col] = pd.to_datetime(df[index_col])
+                # ISO8601：同一欄有的帶毫秒、有的不帶（資費結算時間就是），預設會照第一列的
+                # 格式解析而失敗，整張表被當成空的（寫得進、讀不出）
+                df[index_col] = pd.to_datetime(df[index_col], format="ISO8601")
                 df.set_index(index_col, inplace=True)
             return df
         finally:

@@ -80,9 +80,30 @@ def _get_cycle_meta(score: int):
     elif score >= -75: return "❄️ 熊市築底", "#42a5f5", "開始定投積累。"
     else: return "🟦 歷史極值底部", "#00bcd4", "All-In 信號！歷史罕見買入機會。"
 
+def week_price_stats(df, price, today=None) -> dict:
+    """週報的「本週」價格：近 7 個日曆天（含今天）的高低，漲跌以 7 天前那天的收盤為基準。
+
+    用日期取、不用筆數：`tail(7).iloc[0]` 拿到的是週一收盤，週一當天的漲跌整天不見。
+    today＝UTC 日期（日線的日切）。7 天前附近沒有日線（往前超過 3 天才找得到）→ 不給漲跌，
+    免得把更長區間的漲跌標成「本週」。回傳 {} 或 {week_high, week_low, week_change_pct}。"""
+    if df is None or df.empty or not price:
+        return {}
+    today = today or datetime.now(timezone.utc).date()
+    base_day = today - timedelta(days=7)
+    days = df.index.date
+    wk = df[(days > base_day) & (days <= today)]
+    before = df[days <= base_day]["close"].dropna()
+    if wk.empty or before.empty or (base_day - before.index[-1].date()).days > 3:
+        return {}
+    # 高低把現價算進去：日線落後時才不會出現「現價比本週最高還高」
+    return {"week_high": max(float(wk["high"].max()), price), "week_low": min(float(wk["low"].min()), price),
+            "week_change_pct": (price / float(before.iloc[-1]) - 1) * 100}
+
+
 def get_decision_data():
     summary = {
-        "price": "N/A", "current_price": 0.0,
+        # current_price 取不到就是 None，不可用 0：0 會被當成「跌破強平緩衝」等真的低價去判定
+        "price": "N/A", "current_price": None,
         "cycle_score": 0, "cycle_name": "N/A", "cycle_color": "#aaaaaa", "cycle_advice": "",
         "ma200_label": "N/A", "funding_text": "N/A", "funding_color": "#aaaaaa",
         "trend_text": "N/A", "trend_color": "#aaaaaa",
@@ -129,6 +150,12 @@ def get_decision_data():
             print(f"✅ Coinbase 失敗，改用幣安現價: {current_price}")
         except Exception as e:
             print(f"❌ 幣安現價也失敗，錯誤原因: {e}")
+
+    # 現價先記下：後面 K 線那段整段失敗時，只看現價的哨兵（網格強平緩衝）仍有值可判
+    if current_price is not None:
+        summary["current_price"] = current_price
+        summary["price"] = f"${current_price:,.0f}"
+        summary["price_source"] = price_source
 
     try:
         btc_df, _ = fetch_market_data()
@@ -182,11 +209,7 @@ def get_decision_data():
             summary["price"] = f"${current_price:,.0f}"
 
             # 週報用：近 7 日價格統計（週日傍晚場次 maybe_send_weekly_summary 取用）
-            wk = btc_df.tail(7)
-            if len(wk) >= 2:
-                summary["week_high"] = float(wk["high"].max())
-                summary["week_low"] = float(wk["low"].min())
-                summary["week_change_pct"] = (current_price / float(wk["close"].iloc[0]) - 1) * 100
+            summary.update(week_price_stats(btc_df, current_price))
             summary["current_price"] = current_price
             curr['funding_rate'] = latest_funding
 

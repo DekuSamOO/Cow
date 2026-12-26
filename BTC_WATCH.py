@@ -24,7 +24,7 @@ _COW = os.path.dirname(os.path.abspath(__file__))
 if _COW not in sys.path:
     sys.path.insert(0, _COW)
 # core.risk 只依賴 math，無重依賴 → 獨立於下方 try/except 之外，極簡模式（_COW_OK=False）仍可用
-from core.risk import atr_risk_rows as _atr_risk_rows
+from core.risk import atr_risk_rows as _atr_risk_rows, fmt_level as _fmt_level
 from core import leverage_pattern as _lev   # 槓桿結構顯示（純函式、不計分）
 
 _COW_OK = False
@@ -492,15 +492,15 @@ class BitcoinMonitor:
             f"  交易對    {self.symbol}     刷新  即時 60s｜日線·地板·外部 {data_age}",
         ]
         quote = [
-            f"  現價          ${md['close']:>12,.0f}",
-            f"  4h 最低       ${md['low4h']:>12,.0f}",
+            f"  現價          ${_fmt_level(md['close']):>12}",
+            f"  4h 最低       ${_fmt_level(md['low4h'], md['close']):>12}",
         ]
         # 地板僅在算得出時顯示（非 BTC 幣對可能無估值底）
         if sup is not None:
             drop_to = (sup / md["close"] - 1) * 100 if md["close"] else 0.0
-            quote.append(f"  動態地板      ${sup:>12,.0f}   （{basis}，需 {drop_to:+.1f}% 觸及）")
+            quote.append(f"  動態地板      ${_fmt_level(sup, md['close']):>12}   （{basis}，需 {drop_to:+.1f}% 觸及）")
         if ens:
-            quote.append(f"  多錨中位      ${ens:>12,.0f}   （需 {(ens/md['close']-1)*100:+.1f}% 觸及）")
+            quote.append(f"  多錨中位      ${_fmt_level(ens, md['close']):>12}   （需 {(ens/md['close']-1)*100:+.1f}% 觸及）")
         # 總持倉量沒有 $ 符號（跟現價/4h最低/動態地板/多錨中位不同），多補 1 格空白抵掉
         # 缺的那個字元寬度，讓千位符號分隔的數字跟上面 4 行的 $ 後數字對齊在同一欄。
         quote.append(f"  總持倉量       {md['total_oi']:>12,.0f} {self.oi_unit} （U {md['u_oi']:,.0f} + 幣本位 {md['coin_oi_btc']:,.0f}）")
@@ -604,7 +604,7 @@ class BitcoinMonitor:
         ch = oi_stats.get("change_1h_pct")
         ann = annualize_funding(funding) if funding is not None else None
         print(f"[極簡模式] {now}   {self.symbol}")
-        print(f"  現價 ${md['close']:,.0f} | 4h低 ${md['low4h']:,.0f} | 總OI {md['total_oi']:,.0f} BTC")
+        print(f"  現價 ${_fmt_level(md['close'])} | 4h低 ${_fmt_level(md['low4h'], md['close'])} | 總OI {md['total_oi']:,.0f} BTC")
         print(f"  OI 1h變化 {'—' if ch is None else f'{ch:+.2f}%'} | "
               f"資金費率 {'—' if funding is None else f'{funding:.4f}%/8h'} "
               f"{'' if ann is None else f'(年化 {ann:.0f}%)'}")

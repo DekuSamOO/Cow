@@ -91,16 +91,30 @@ def position_cap_row(r, pos_low=None, pos_high=None, risk_budget_pct=RISK_BUDGET
     return [row]
 
 
+def fmt_level(v, ref=None) -> str:
+    """停損／支撐這類價位的顯示格式。小數位數由 ref（通常是現價）決定，同一列才會一致：
+    千元以上取整數、1 元以上兩位、不到 1 元留 4 位有效數字（低價股、小市值幣不可被取整成同一個價）。"""
+    ref = abs(float(v if ref is None else ref))
+    if ref >= 1000:
+        nd = 0
+    elif ref >= 1 or ref == 0 or not math.isfinite(ref):
+        nd = 2
+    else:
+        nd = 3 - math.floor(math.log10(ref))
+    return f"{v:,.{nd}f}"
+
+
 def atr_risk_rows(df, price, support=None, lookback=60, k=2.0) -> list:
     """watcher 終端顯示用：格式化字串列。回傳 0–2 列；資料不足回 []。"""
     r = compute_atr_risk(df, price, support=support, lookback=lookback, k=k)
     if r is None:
         return []
+    p = {key: fmt_level(r[key], price) for key in ("atr", "stop_long", "stop_short", "support", "resistance")}
     rows = [
-        f"  風控框架      ATR(14) ${r['atr']:,.0f} ({r['atr_pct']:.1f}%/日)"
-        f"｜{r['k']:g}×ATR 停損：多↓${r['stop_long']:,.0f} / 空↑${r['stop_short']:,.0f}",
-        f"  風報參考      支撐 ${r['support']:,.0f} ({r['support_pct']:+.1f}%)"
-        f"｜壓力(近{r['lookback']}日高) ${r['resistance']:,.0f} ({r['resistance_pct']:+.1f}%)",
+        f"  風控框架      ATR(14) ${p['atr']} ({r['atr_pct']:.1f}%/日)"
+        f"｜{r['k']:g}×ATR 停損：多↓${p['stop_long']} / 空↑${p['stop_short']}",
+        f"  風報參考      支撐 ${p['support']} ({r['support_pct']:+.1f}%)"
+        f"｜壓力(近{r['lookback']}日高) ${p['resistance']} ({r['resistance_pct']:+.1f}%)",
     ]
     if r["reward_risk"] is not None:
         rows[1] += f"｜多方風報 1:{r['reward_risk']:.1f}"

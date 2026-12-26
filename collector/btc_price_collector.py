@@ -441,7 +441,8 @@ def git_push():
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         msg = f"data: update BTC/USDT 15m klines [{now_str}]"
         subprocess.run(
-            ["git", "-C", _REPO_ROOT, "commit", "-m", msg],
+            # 帶路徑：只 commit db/。不帶的話，別人已 staged 的檔會一起進這個公開 commit
+            ["git", "-C", _REPO_ROOT, "commit", "-m", msg, "--", "db/"],
             check=True, capture_output=True
         )
         print(f"  ✓ Commit: {msg}")

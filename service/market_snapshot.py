@@ -119,6 +119,9 @@ def append_daily_snapshot(price: float = None, funding_rate: float = None,
         "ts":            time.time(),
     }
     store = _load()
+    # 同日重跑時這次沒抓到的欄位沿用當天稍早的值，不可用空值蓋掉
+    prev = store.get(today) or {}
+    snap = {k: (prev.get(k) if v is None else v) for k, v in snap.items()}
     store[today] = snap
     _save(store)
     logger.info(f"[market_snapshot] {today} 已記錄 OI={snap['oi_btc']} BTC.D={btc_dominance}")
@@ -134,14 +137,15 @@ def backfill_oi_history(days: int = 30) -> int:
     用 Binance openInterestHist（fapi U本位 + dapi 幣本位，皆保留近 ~30 天每日）回補
     market_snapshot.json 中缺漏的日期——例如週末關機沒跑、或首次啟用時一次補滿近 30 天。
 
-    只填「不存在」的日期，不覆蓋既有 live 快照，也不碰今日（今日交給 append_daily_snapshot）。
+    只填「沒有 OI 值」的日期（整天缺、或當天有快照但 OI 沒抓到），不覆蓋既有的 OI，
+    也不碰今日（今日交給 append_daily_snapshot）。
     回補口徑與 live fetch_total_oi 一致（已交叉驗證）：
       oi_btc = U sumOpenInterest(BTC) + COIN sumOpenInterestValue(BTC)
     funding_rate / btc_dominance 留 None（無免費回溯源），source 標 'backfill'。
     回傳新增筆數。
     """
     store = _load()
-    existing = {k for k in store if not k.startswith("_")}
+    existing = {k for k, v in store.items() if not k.startswith("_") and v.get("oi_btc") is not None}
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     try:
@@ -166,9 +170,10 @@ def backfill_oi_history(days: int = 30) -> int:
     for d, u_oi in u_by.items():
         if d in existing or d == today:
             continue
-        store[d] = {"price": None, "oi_btc": u_oi + c_by.get(d, 0.0), "oi_usd": None,
-                    "funding_rate": None, "btc_dominance": None,
-                    "source": "backfill", "ts": time.time()}
+        # 當天已有快照（只是 OI 空）→ 只補 OI，價格／資費／BTC.D 保留
+        store[d] = {"price": None, "oi_usd": None, "funding_rate": None, "btc_dominance": None,
+                    **(store.get(d) or {}),
+                    "oi_btc": u_oi + c_by.get(d, 0.0), "source": "backfill", "ts": time.time()}
         filled += 1
     if filled:
         _save(store)

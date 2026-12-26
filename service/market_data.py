@@ -231,11 +231,13 @@ def fetch_market_data():
     # 跳過等於永遠不修它。代價是每次呼叫都會走一次來源鏈，由外層 @st.cache_data(ttl=300)
     # 吸收（Streamlit 長駐下至多每 5 分鐘一次；cron 腳本本來就只跑一次）。
     btc_new = pd.DataFrame()
+    covered_to = None      # 這次的來源蓋到哪一天（含）
     from core.data_sources import build_btc_history_chain
     chain = build_btc_history_chain(session)
     result = chain.fetch(start_fetch_date)
     if result.data is not None and not result.data.empty:
         btc_new = result.data
+        covered_to = btc_new.index[-1].date()
         logger.info(f"[Market] {result.source_used} 成功，取得 {len(btc_new)} 筆")
 
     # 3. 合併並存檔
@@ -253,9 +255,14 @@ def fetch_market_data():
 
     # ── T 日數據縫合 (Data Stitching) ───────────────────────────────────────────
     # 【重大修正】：確保本地庫若落後多天，能從正確的「缺口日期」開始補齊，且移除會觸發 451 的幣安備援
-    if not btc_final.empty and btc_final.index[-1].date() < today:
-        # 計算從哪一天開始補資料 (從歷史最後一筆的隔天開始)
-        gap_start_date = (btc_final.index[-1].date() + timedelta(days=1)).strftime('%Y-%m-%d')
+    # 來源沒蓋到的尾端也要補（2026-12-26）：本地 DB 在 collector 跑之前只到前天，CSV 裡昨天那根
+    # 是昨天盤中存的殘值，不補的話當天「收完的日線」就是殘值；今天那根同理，不補會整天停在第一次的值。
+    stale_tail = (covered_to is not None and not btc_final.empty
+                  and covered_to < btc_final.index[-1].date())
+    if not btc_final.empty and (btc_final.index[-1].date() < today or stale_tail):
+        # 計算從哪一天開始補資料 (從歷史最後一筆的隔天開始；有殘值尾端就從來源蓋到的隔天開始)
+        gap_from = covered_to if stale_tail else btc_final.index[-1].date()
+        gap_start_date = (gap_from + timedelta(days=1)).strftime('%Y-%m-%d')
         
         # 避免極端情況：如果 gap_start_date 不合理地大於今天，將其修正為今天
         if gap_start_date > today.strftime('%Y-%m-%d'):

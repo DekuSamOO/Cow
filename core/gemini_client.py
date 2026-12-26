@@ -94,6 +94,8 @@ def generate(
             json=body,
             timeout=timeout,
             verify=SSL_VERIFY,
+            idempotent=True,          # 純生成、沒有副作用，重送無害
+            retry_statuses=(429,),
         )
         data = r.json()
         candidates = data.get("candidates") or []

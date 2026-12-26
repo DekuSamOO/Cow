@@ -16,7 +16,6 @@ TTL=60s，每分鐘刷新
   - OI 上升 + 價格下跌 → 空頭主導建倉（趨勢可能反轉）
   - OI 下降           → 持倉平倉，趨勢動能衰竭
 """
-import random
 import logging
 import requests
 from core.http_client import safe_get, safe_post
@@ -45,7 +44,6 @@ class RealtimeData:
     tvl: Optional[float] = None
     tvl_source: Optional[str] = None
     stablecoin_mcap: Optional[float] = None
-    defi_yield: Optional[float] = None
     fng_value: Optional[int] = None
     fng_class: Optional[str] = None
     open_interest: Optional[float] = None
@@ -238,8 +236,6 @@ def fetch_realtime_data() -> RealtimeData:
                 if s['symbol'] in ['USDT', 'USDC', 'DAI', 'FDUSD', 'USDD']
             )
             data.stablecoin_mcap = total / 1e9
-
-        data.defi_yield = 5.0 + random.uniform(-0.5, 0.5)  # 模擬值（無公開即時 API）
 
     except Exception as e:
         logger.warning(f"DeFiLlama error: {e}")

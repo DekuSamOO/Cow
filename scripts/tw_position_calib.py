@@ -46,6 +46,7 @@ _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.normpath(
 _SPLIT = "2024-01-01"
 _WARMUP = 260     # SMA_200(200) + 緩衝，足夠 divergence lookback=120 / vol_pctile 需 60+VOL_WINDOW-1 根
 _FWD = (20, 60)   # 前瞻報酬窗（交易日）
+_LIVE_HIST = 2440  # watcher 線上抓 10 年日線（約 2440 根）；量能分位的母體長度要跟它一樣
 
 
 def _pick_stock_ids(con, max_stocks: int) -> list:
@@ -124,7 +125,7 @@ def main():
             row = df.iloc[pos]
             if pd.isna(row.get(f"fwd_{_FWD[0]}")) or pd.isna(row.get(f"fwd_{_FWD[-1]}")):
                 continue
-            win = df.iloc[max(0, pos - _WARMUP):pos + 1]
+            win = df.iloc[max(0, pos + 1 - _LIVE_HIST):pos + 1]
             trend_net, _ = compute_trend_score(row, win)
             chip = _chip_at(df, pos)
             esc_score, _ = compute_relative_high_tw(row, win, chip=chip)

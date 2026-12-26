@@ -42,9 +42,12 @@ def auc(values: pd.Series, target: pd.Series, higher_means_positive: bool) -> tu
 
 
 def per_stock_pctile(df: pd.DataFrame, col: str) -> pd.Series:
-    """個股自身 expanding 分位（只用當下及之前資料，無 look-ahead）。"""
+    """個股自身 expanding 分位（只用當下及之前資料，無 look-ahead）。
+
+    當天缺值 → 分位也是缺值；比較母體只算有值的日子。舊版拿 NaN 去比大小一律 False，
+    沒有 PE 的日子（虧損股）會得到分位 0＝「史上最便宜」。分位＝有值的日子中 ≤ 當日值的比例；從沒缺值的股票，結果與舊版相同。"""
     return df.groupby("Stock_ID", sort=False)[col].transform(
-        lambda s: s.expanding(min_periods=60).apply(lambda w: (w.iloc[-1] >= w).mean(), raw=False))
+        lambda s: s.expanding(min_periods=60).rank(method="max", pct=True).where(s.notna()))
 
 
 def main():

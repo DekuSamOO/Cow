@@ -17,14 +17,14 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from core.radar_replay import (DIV_WINDOW, escape_score_series, low_score_series,
+from core.radar_replay import (REPLAY_WINDOW, escape_score_series, low_score_series,
                                threshold_forward_stats, trend_score_series)
 from handler._cache import CowCacheNamespace
 
 _ns = CowCacheNamespace("backtest_radar")
 
-# 背離視窗（單一來源 core/radar_replay.DIV_WINDOW）：切片時多留這段暖機
-_WARMUP = DIV_WINDOW
+# 評分最長回看（單一來源 core/radar_replay.REPLAY_WINDOW）：切片時多留這段暖機
+_WARMUP = REPLAY_WINDOW
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -147,4 +147,4 @@ def render(btc):
         use_container_width=True, hide_index=True,
     )
     st.caption("⚠️ 回放分數缺 OI/ETF 等強訊號維度，事件數與命中率僅供門檻重校參考，"
-               "非線上警報的歷史重現。")
+               "非線上警報的歷史重現。「未滿期」＝事件後還不到 60 日，不列入命中率。")

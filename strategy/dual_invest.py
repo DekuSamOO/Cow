@@ -288,8 +288,13 @@ def run_dual_investment_backtest(
     if df.empty:
         return pd.DataFrame()
 
-    daily = df.copy()
     ma_short, ma_long = 'EMA_20', 'SMA_50'
+    # 從指標都算得出來的第一天開始：暖機期的 ATR／布林是空值，拿去算行權價會得到空值，
+    # 第一筆結算後整條權益就一路是空值
+    ready = df[['close', 'ATR', 'BB_Upper', 'BB_Lower', ma_short, ma_long]].notna().all(axis=1)
+    if not ready.any():
+        return pd.DataFrame()
+    daily = df.loc[ready.idxmax():].copy()
 
     trade_log = []
     current_asset = "BTC"

@@ -20,13 +20,16 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from core.relative_high import compute_escape_top_score
+from core.pit_ladder import DEFAULT_WINDOW as PCT_WINDOW
+from core.relative_high import compute_escape_top_score, annualize_funding
 from core.relative_low import compute_relative_low_score
 from core.trend_direction import compute_trend_score
 
-# 背離偵測 tail(120) + 緩衝；逐日只切這段，避免 O(n²) 整段複製
+# 逐日只切「評分函式最多會回看的那段」，避免 O(n²) 整段複製。
+# 最長的回看是抄底 RSI／F&G 的滾動分位（365 日）；背離只看 tail(120)。
+# 2026-12-26 前切 140 日 → 分位樣本不足 180 筆、一律退回絕對階梯，回放分數比線上低。
 # （handler/components/backtest_radar 切片暖機亦引用此值，單一來源）
-DIV_WINDOW = 140
+REPLAY_WINDOW = PCT_WINDOW
 # 各指標欄位（SMA200 等）暖機所需的最少天數
 DEFAULT_WARMUP = 250
 
@@ -34,7 +37,7 @@ DEFAULT_WARMUP = 250
 def _day_inputs(df, i, fund_daily, fng_map):
     """第 i 天的 (row, 視窗df, 當日funding, 當日fng)。"""
     row = df.iloc[i]
-    sub = df.iloc[max(0, i - DIV_WINDOW):i + 1]
+    sub = df.iloc[max(0, i - REPLAY_WINDOW):i + 1]
     d = df.index[i]
     f = None
     if fund_daily is not None and len(fund_daily):
@@ -44,6 +47,13 @@ def _day_inputs(df, i, fund_daily, fng_map):
     if fng_map:
         g = fng_map.get(d.strftime("%Y-%m-%d"))
     return row, sub, f, g
+
+
+def _trailing(series: Optional[pd.Series], day) -> Optional[list]:
+    """到 day 為止（含）最近 PCT_WINDOW 筆非空值；沒有資料回 None（評分端退回絕對階梯）。"""
+    if series is None or not len(series):
+        return None
+    return series.loc[:day].tail(PCT_WINDOW).tolist() or None
 
 
 def _score_series(df, scorer, name, fund_daily=None, fng_map=None, start=DEFAULT_WARMUP):
@@ -74,9 +84,18 @@ def low_score_series(
     start: int = DEFAULT_WARMUP,
 ) -> pd.Series:
     """逐日回放抄底分數（0-100）。df 需已過 indicators/ahr999/bear_bottom 計算。"""
-    return _score_series(
-        df, lambda r, s, f, g: compute_relative_low_score(r, s, funding_8h=f, fng=g),
-        "low_score", fund_daily, fng_map, start)
+    # 線上三個消費端都會餵資費與 F&G 歷史（分位用），回放也要餵，否則同一天分數較低
+    fund_ann = (annualize_funding(fund_daily.dropna()).sort_index()
+                if fund_daily is not None and len(fund_daily) else None)
+    fng_ser = (pd.Series(fng_map, dtype=float).rename(index=pd.Timestamp).sort_index()
+               if fng_map else None)
+
+    def scorer(r, s, f, g):
+        day = s.index[-1]
+        return compute_relative_low_score(r, s, funding_8h=f, fng=g,
+                                          funding_ann_hist=_trailing(fund_ann, day),
+                                          fng_hist=_trailing(fng_ser, day))
+    return _score_series(df, scorer, "low_score", fund_daily, fng_map, start)
 
 
 def trend_score_series(df: pd.DataFrame, start: int = DEFAULT_WARMUP) -> pd.Series:
@@ -101,7 +120,9 @@ def threshold_forward_stats(
     （±18%/60 日與權重擬合時的正樣本定義一致，見 tests/relative_*_backtest.py）
 
     cooldown：兩次事件至少間隔天數，避免門檻附近抖動重複計數。
-    回傳 DataFrame：門檻 / 事件數 / 命中率 / 中位最大跌幅 / 中位最大漲幅 / 中位期末報酬。
+    事件後不滿 horizon 日的（最近發生、結果還沒走完）不列入統計，另記在「未滿期」欄；
+    算進去會把「還沒到」當成「沒命中」，也會把短天期報酬混進期末報酬。
+    回傳 DataFrame：門檻 / 事件數 / 未滿期 / 命中率 / 中位最大跌幅 / 中位最大漲幅 / 中位期末報酬。
     """
     close = close.reindex(scores.index).astype(float)
     vals = scores.values
@@ -114,9 +135,13 @@ def threshold_forward_stats(
                 events.append(i)
                 last_i = i
         min_rets, max_rets, end_rets = [], [], []
+        pending = 0
         for i in events:
             fut = close.iloc[i + 1:i + 1 + horizon]
-            if fut.empty or np.isnan(close.iloc[i]):
+            if len(fut) < horizon:
+                pending += 1
+                continue
+            if np.isnan(close.iloc[i]):
                 continue
             base = close.iloc[i]
             min_rets.append(fut.min() / base - 1)
@@ -124,7 +149,7 @@ def threshold_forward_stats(
             end_rets.append(fut.iloc[-1] / base - 1)
         n = len(min_rets)
         if n == 0:
-            rows.append({"門檻": thr, "事件數": 0, "命中率": np.nan,
+            rows.append({"門檻": thr, "事件數": 0, "未滿期": pending, "命中率": np.nan,
                          "中位最大跌幅": np.nan, "中位最大漲幅": np.nan, "中位期末報酬": np.nan})
             continue
         if mode == "top":
@@ -132,7 +157,7 @@ def threshold_forward_stats(
         else:
             hit = sum(1 for r in max_rets if r >= 0.18) / n
         rows.append({
-            "門檻": thr, "事件數": n, "命中率": hit,
+            "門檻": thr, "事件數": n, "未滿期": pending, "命中率": hit,
             "中位最大跌幅": float(np.median(min_rets)),
             "中位最大漲幅": float(np.median(max_rets)),
             "中位期末報酬": float(np.median(end_rets)),

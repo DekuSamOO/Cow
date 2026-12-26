@@ -1,5 +1,6 @@
 import os
 import json
+import uuid
 import logging
 import requests
 from core.http_client import safe_get, safe_post
@@ -99,6 +100,8 @@ def _push_line(token: str, user_id: str, messages: list[dict], label: str = "LIN
         return False
     headers = {
         "Authorization": f"Bearer {token}",
+        # 同一次推播的重試共用一把鍵，LINE 端保證只送一次；已收下的重送會回 409（官方 retry 規則）
+        "X-Line-Retry-Key": str(uuid.uuid4()),
     }
     payload = {
         "to":       user_id,
@@ -112,6 +115,7 @@ def _push_line(token: str, user_id: str, messages: list[dict], label: str = "LIN
             json=payload,
             timeout=8,
             verify=SSL_VERIFY,
+            idempotent=True,
         )
         if resp.status_code == 200:
             logger.info(f"[{label}] 推播成功: HTTP {resp.status_code}")
@@ -119,6 +123,13 @@ def _push_line(token: str, user_id: str, messages: list[dict], label: str = "LIN
         else:
             logger.warning(f"[{label}] 推播失敗: HTTP {resp.status_code} - {resp.text[:200]}")
             return False
+    except requests.exceptions.HTTPError as e:
+        code = e.response.status_code if e.response is not None else None
+        if code == 409:      # 前一次逾時其實已送達，重試被 LINE 擋下＝成功
+            logger.info(f"[{label}] 推播成功: 重試時 LINE 回 409（先前已收下）")
+            return True
+        logger.warning(f"[{label}] 推播失敗: HTTP {code}")
+        return False
     except requests.exceptions.Timeout:
         logger.warning(f"[{label}] 推播逾時")
         return False

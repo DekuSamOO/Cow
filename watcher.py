@@ -77,6 +77,39 @@ def _mmr_line(m) -> str:
 
 
 _CHIP_SOURCES = ("margin", "institutional", "valuation", "tdcc")   # get_chip_bundle 的四個資料源
+_CHIP_ZH = {"margin": "融資", "institutional": "法人", "valuation": "估值", "tdcc": "集保"}
+_CHIP_CARRY_MAX_DAYS = 7      # 單一來源抓不到時，上一輪的值最多沿用幾天（含連假；再久就當沒資料）
+
+
+def _merge_chip(prev, prev_dates, new, today):
+    """本輪籌碼逐來源補洞：某來源抓不到、上一輪有值且不超過 _CHIP_CARRY_MAX_DAYS 天 → 沿用。
+
+    `get_chip_bundle` 四源各自吞例外，常見的是「證交所逾時（三個日檔全空）、集保有值」：
+    整包覆寫會把好的融資／法人／估值洗成空，面板當 0 分。回傳 (bundle, dates, carried)：
+    dates＝{來源: 資料日 YYYYMMDD}（集保記抓到的那天），下一輪當 prev_dates 傳回；
+    carried＝這輪沿用舊值的 [(來源, 資料日)]。沒有沿用時 bundle 就是原本的 new。"""
+    dates, carried, old_vals = {}, [], {}
+    for k in _CHIP_SOURCES:
+        if new.get(k) is not None:
+            dates[k] = today.strftime("%Y%m%d") if k == "tdcc" else new.get("as_of")
+            continue
+        old, d = (prev or {}).get(k), prev_dates.get(k)
+        if old is None or not d:
+            continue
+        if (today - datetime.datetime.strptime(d, "%Y%m%d").date()).days > _CHIP_CARRY_MAX_DAYS:
+            continue
+        old_vals[k], dates[k] = old, d
+        carried.append((k, d))
+    if not carried:
+        return new, dates, carried
+    out = {**new, **old_vals}
+    # 三個日檔都不是新的 → as_of 不可寫成本輪的日期（全失敗時 get_chip_bundle 會回傳入的「今天」）
+    daily = [k for k in _CHIP_SOURCES if k != "tdcc"]
+    if not any(new.get(k) is not None for k in daily):
+        old_days = [d for k, d in carried if k != "tdcc"]
+        if old_days:
+            out["as_of"] = max(old_days)
+    return out, dates, carried
 
 
 def _plan_key(sym: str) -> str:
@@ -168,6 +201,7 @@ class UniversalMonitor:
         self._next_daily_refresh_at = 0.0   # 下次嘗試刷新日線的時刻（成功 +1h、失敗/殘缺 +5 分）
         self._short_len = None              # 最近一次刷新回傳不足 50 根時的根數（新股提示用）
         self._chip = None           # 台股籌碼/估值（每小時隨日線刷新一次）
+        self._chip_dates = {}       # 各籌碼來源的資料日（單一來源抓不到時沿用上一輪要用，見 _merge_chip）
         self._chip_err = None       # 最近一次籌碼刷新的失敗原因（成功即清；見 _refresh_chip）
         self._next_chip_retry_at = 0.0  # 籌碼失敗後的下次重試時刻（成功即歸零；見 _fetch 末段）
         self._mmr = None            # 大盤融資維持率（僅顯示不計分；抓不到沿用上一輪）
@@ -323,10 +357,13 @@ class UniversalMonitor:
             bundle = get_chip_bundle(self.display, df.index[-1].strftime("%Y%m%d"))
             if not bundle or all(bundle.get(k) is None for k in _CHIP_SOURCES):
                 raise RuntimeError("TWSE/TPEx 籌碼四源皆無回應")
-            self._chip = bundle
+            self._chip, self._chip_dates, carried = _merge_chip(
+                self._chip, self._chip_dates, bundle, self._today())
             self._shares_out = get_shares_outstanding(self.display)
-            self._chip_err = None
-            self._next_chip_retry_at = 0.0
+            # 部分來源沿用舊值也標註、也走短週期重試，直到補齊
+            self._chip_err = ("、".join(f"{_CHIP_ZH[k]}用 {d[4:6]}-{d[6:]} 的" for k, d in carried)
+                              or None)
+            self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC if carried else 0.0
         except Exception as e:      # noqa: BLE001 — 籌碼源故障不得中斷監控（見 docstring）
             self._chip_err = str(e)[:70]
             self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC

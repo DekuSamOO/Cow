@@ -142,7 +142,7 @@ class WalkForwardBacktester:
 
         if bt_df.empty or len(bt_df) < atr_period + 10:
             logger.warning(f'WalkForward：資料不足（{len(bt_df)} 天）')
-            return self._empty_result(start_date, end_date)
+            return self._empty_result(start_date, end_date, initial_capital)
 
         # Step 2：預計算輔助序列
         close = bt_df['close'].values
@@ -280,24 +280,27 @@ class WalkForwardBacktester:
                             do_exit = True
                             exit_reason = f'ATR目標 {trade_target:.2f}（+{upside:.1f}%）'
 
+                        # ④⑤⑥ 各自獨立判斷、前面沒觸發才往下（2026-12-26）。舊版接成 elif：
+                        # 滿 min_hold_days 後永遠進 ④ 那支，沒跌破也不會再看 ⑤⑥。
                         # ④ Chandelier Exit
-                        elif hold_days >= min_hold_days and atr_series[i] > 0:
+                        if not do_exit and hold_days >= min_hold_days and atr_series[i] > 0:
                             chandelier_stop = highest_high - 2.0 * atr_series[i]
                             if cur_price < chandelier_stop:
                                 do_exit = True
                                 exit_reason = f'Chandelier止利 {chandelier_stop:.2f}'
 
                         # ⑤ Time Stop（15日 + 報酬 < 5%）
-                        elif hold_days >= 15:
+                        if not do_exit and hold_days >= 15:
                             gross_ret = (cur_price / entry_price - 1) * 100
-                            friction = (DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE) * 2 * 100  # 往返
+                            # 只扣出場這一邊：entry_price 已含進場成本
+                            friction = (DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE) * 100
                             net_ret = gross_ret - friction
                             if net_ret < 5.0:
                                 do_exit = True
                                 exit_reason = f'時間停損：持倉{hold_days}日，報酬{net_ret:.1f}%'
 
                         # ⑥ EMA 停損
-                        elif hold_days >= min_hold_days and cur_price < defend_line[i]:
+                        if not do_exit and hold_days >= min_hold_days and cur_price < defend_line[i]:
                             do_exit = True
                             exit_reason = f'跌破{exit_ma} {defend_line[i]:.2f}'
 
@@ -397,7 +400,8 @@ class WalkForwardBacktester:
 
         if not trades:
             logger.info(f'WalkForward {start_date}～{end_date}：無進場訊號')
-            return self._empty_result(start_date, end_date)
+            return self._empty_result(start_date, end_date, initial_capital,
+                                      bh_roi=(close[-1] / close[0] - 1) * 100)
 
         final_balance = round(capital, 2)
         roi = (capital / initial_capital - 1) * 100
@@ -448,15 +452,18 @@ class WalkForwardBacktester:
         return result
 
     @staticmethod
-    def _empty_result(start_date: str, end_date: str) -> Dict[str, Any]:
-        """返回空結果"""
+    def _empty_result(start_date: str, end_date: str, initial_capital: float,
+                      bh_roi: float = 0.0) -> Dict[str, Any]:
+        """沒有交易的結果：資金原封不動，買進持有照實給（欄位與正常結果一致，頁面才不會缺鍵）"""
         return {
             'mode': 'walk_forward',
             'start_date': start_date,
             'end_date': end_date,
+            'initial_capital': initial_capital,
+            'final_balance': round(float(initial_capital), 2),
             'stock_return': 0.0,
-            'benchmark_return': 0.0,
-            'alpha': 0.0,
+            'benchmark_return': round(bh_roi, 2),
+            'alpha': round(-bh_roi, 2),
             'trade_count': 0,
             'win_rate': 0.0,
             'sharpe': 0.0,
