@@ -20,6 +20,7 @@ from plotly.subplots import make_subplots
 from core.radar_replay import (REPLAY_WINDOW, escape_score_series, low_score_series,
                                threshold_forward_stats, trend_score_series)
 from handler._cache import CowCacheNamespace
+from handler.components._utils import stop_if_no_indicators
 
 _ns = CowCacheNamespace("backtest_radar")
 
@@ -91,6 +92,9 @@ def _fig(close: pd.Series, scores: pd.Series, radar: str) -> go.Figure:
 
 def render(btc):
     st.markdown("#### 📡 波段雷達歷史回放")
+    # 缺指標時每個技術子項都是 0 分：不會當掉，但整段回放會變成 0，還會被快取住
+    if stop_if_no_indicators(btc, "無法回測"):
+        return
     st.caption(
         "逐日重放逃頂/抄底/趨勢分數（與 dashboard / LINE / BTC_WATCH 同源 core 邏輯）。"
         "僅用歷史可得輸入：技術＋長週期（全期）、資金費率（2021+）、F&G（2018+）；"

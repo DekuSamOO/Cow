@@ -7,12 +7,14 @@ import streamlit as st
 import plotly.graph_objects as go
 
 from strategy.dual_invest import run_dual_investment_backtest
-from handler.components._utils import df_to_csv_bytes
+from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
 
 
 def render(btc, call_risk=None, put_risk=None):
     """Sub-Tab 2: 雙幣滾倉回測"""
     st.markdown("#### 💰 雙幣理財長期滾倉回測")
+    if stop_if_no_indicators(btc, "無法回測", extra=("BB_Upper", "BB_Lower")):
+        return
 
     di_col1, di_col2 = st.columns(2)
     with di_col1:

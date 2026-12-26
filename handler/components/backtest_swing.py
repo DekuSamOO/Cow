@@ -12,12 +12,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from strategy.swing import run_swing_strategy_backtest
 from config import DEFAULT_INITIAL_CAPITAL
-from handler.components._utils import df_to_csv_bytes
+from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
 
 
 def render(btc):
     """Sub-Tab 1: 波段策略 PnL"""
     st.markdown("#### 📉 波段策略驗證 (自訂區間 PnL)")
+    if stop_if_no_indicators(btc, "無法回測"):
+        return
     b_col1, b_col2 = st.columns([1, 3])
 
     with b_col1:

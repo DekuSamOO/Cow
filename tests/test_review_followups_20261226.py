@@ -88,6 +88,9 @@ def _line_summary(monkeypatch, latest, daily_mean):
         raise requests.exceptions.ConnectionError("offline")
     monkeypatch.setattr(requests.sessions.Session, "request", offline)
     monkeypatch.setattr("core.http_client.time.sleep", lambda *_: None)
+    # 不可真的去抓：抓失敗會把「剛失敗」寫進 db/bottom_metrics_cache.json，延後正式的重抓
+    monkeypatch.setattr(d, "get_latest_bottom_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(d, "fetch_hashrate_history_ths", lambda *a, **k: {})
     monkeypatch.setattr(d, "fetch_market_data", lambda: (_raw(900), pd.DataFrame()))
     monkeypatch.setattr(d, "_fetch_funding_rate_history", lambda: pd.DataFrame(
         {"fundingRate": [latest]}, index=[pd.Timestamp("2027-06-19")]) if latest is not None else pd.DataFrame())

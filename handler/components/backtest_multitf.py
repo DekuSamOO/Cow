@@ -11,12 +11,14 @@ from datetime import timedelta
 from strategy.swing import run_multitf_backtest
 from service.local_db_reader import read_btc_15m, has_local_data
 from config import DEFAULT_INITIAL_CAPITAL
-from handler.components._utils import df_to_csv_bytes
+from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
 
 
 def render(btc):
     """Sub-Tab 4: 多週期回測"""
     st.markdown("#### 📈 多週期回測 (Multi-Timeframe)")
+    if stop_if_no_indicators(btc, "無法回測"):
+        return
     st.caption(
         "🛡️ **防先視偏誤**：日線條件在第 N 日收盤後確認，第 N+1 日起的 15m 才允許進場；"
         "15m 訊號在第 M 根收盤後確認，第 M+1 根開盤執行。"

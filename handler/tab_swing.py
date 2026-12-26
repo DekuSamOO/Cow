@@ -21,6 +21,7 @@ from plotly.subplots import make_subplots
 import pandas as pd
 import numpy as np
 
+from core.swing_signals import FUNDING_ENTRY_MAX_8H, resonance_advice
 from handler.components._utils import stop_if_no_indicators
 
 # 共通卡片樣式設定
@@ -252,8 +253,8 @@ def render(btc, curr, funding_rate, proxies,
     bull_ma        = curr['close'] > curr['SMA_200']
     bull_rsi       = curr.get('RSI_14', 50) > 50
     # 費率抓不到時是 None：不算通過、也不算過熱，畫面標「無資料」
-    funding_missing = funding_rate is None
-    not_overheated = not funding_missing and funding_rate < 0.05
+    funding_missing = funding_rate is None or pd.isna(funding_rate)
+    not_overheated = not funding_missing and funding_rate < FUNDING_ENTRY_MAX_8H
 
     macd_val   = curr.get('MACD_12_26_9') or curr.get('MACD', 0)
     macd_sig   = curr.get('MACDs_12_26_9') or curr.get('MACD_Signal', 0)
@@ -337,16 +338,10 @@ def render(btc, curr, funding_rate, proxies,
 
     if is_bull_trend:
         if 0 <= ema_dist <= 1.5 and rsi > 50 and macd_safe > macd_sig_safe and adx_val > 20:
-            # 這裡等於六項裡除了資費的 5 項全過；資費沒過就不可寫「買點」，否則和下方判定矛盾
-            if not_overheated:
-                swing_advice = "🚀 動能共振！絕佳進場買點"
-                swing_advice_color = "#00ff88"
-            elif funding_missing:
-                swing_advice = "🟡 技術面共振，但資金費率無資料，先確認費率再進場"
-                swing_advice_color = "#ffeb3b"
-            else:
-                swing_advice = "⚠️ 技術面共振，但資金費率過熱，先不進場"
-                swing_advice_color = "#ffeb3b"
+            # 這裡等於六項裡除了資費的 5 項全過；資費沒過或已跌破防守線就不可寫「買點」，
+            # 否則和下方判定矛盾（跌破防守線時下方一律是賣出訊號）
+            swing_advice, swing_advice_color = resonance_advice(
+                funding_rate, broken_stop=_ma_label(exit_ma_key) if is_exit else "")
         elif ema_dist > 1.5:
             swing_advice = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
             swing_advice_color = "#ffeb3b"

@@ -30,6 +30,7 @@ from service.market_data import fetch_market_data
 from service.local_db_reader import read_btc_daily
 from service.onchain import _fetch_funding_rate_history
 from core.indicators import calculate_technical_indicators, calculate_ahr999
+from core.swing_signals import resonance_advice
 from core.bear_bottom import calculate_bear_bottom_indicators, calculate_market_cycle_score
 from core.season_forecast import forecast_price
 
@@ -138,8 +139,10 @@ def get_decision_data():
             # 綜合波段建議 (根據您的邏輯更新)
             if is_bull_trend:
                 if 0 <= ema_dist <= 1.5 and rsi > 50 and macd > macd_sig and adx > 20:
-                    summary["swing_advice"] = "🚀 動能共振！絕佳進場買點"
-                    summary["swing_advice_color"] = "#00ff88"
+                    # 與波段頁同一支函式：資費過熱、抓不到，或現價低於防守線時不寫「買點」。
+                    # 防守線固定用 SMA50（波段頁的預設值；LINE 沒有選單可選）
+                    summary["swing_advice"], summary["swing_advice_color"] = resonance_advice(
+                        latest_funding, broken_stop="SMA 50" if current_price < sma50 else "")
                 elif ema_dist > 1.5:
                     summary["swing_advice"] = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
                     summary["swing_advice_color"] = "#ffeb3b"

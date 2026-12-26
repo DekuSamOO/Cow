@@ -14,12 +14,14 @@ from config import (
     WALK_FORWARD_EXIT_MODES,
     DEFAULT_WALK_FORWARD_EXIT_MODE,
 )
-from handler.components._utils import df_to_csv_bytes
+from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
 
 
 def render(btc):
     """Sub-Tab 5: Walk-Forward 無先視回測"""
     st.markdown("#### 🚀 Walk-Forward 無先視回測（逐日推進）")
+    if stop_if_no_indicators(btc, "無法回測"):
+        return
     st.caption(
         "🛡️ **無先視偏誤設計**：每日掃描的進場條件只基於該日及以前的資料，"
         "模擬實際交易的『只知已知資訊』真實情境。"

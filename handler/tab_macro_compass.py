@@ -644,6 +644,13 @@ def _render_season_radar(btc, fc, be, price):
         st.markdown(f"**週期定位**：{_pos}")
 
 
+def _ahr999_card(v) -> tuple:
+    """AHR999 卡片的 (數值, 區間)。NaN 與任何門檻比較都是 False，不先擋就會落到最後一格「高估」。"""
+    if pd.isna(v):
+        return '—', '⚪ 無資料'
+    return f'{v:.3f}', '🟢 抄底區間' if v < 0.45 else '🟡 合理區間' if v < 1.2 else '🔴 高估區間'
+
+
 def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxies, realtime_data):
     """
     長週期週期羅盤 (Macro Cycle Compass)
@@ -811,7 +818,7 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
                 else '🔥 多頭過熱' if funding_rate > FUNDING_HOT_8H
                 else '🟡 溢價偏多' if funding_rate > FUNDING_BASELINE_8H
                 else '🟢 情緒中性' if funding_rate >= 0 else '❄️ 空頭主導')
-    ahr_state = '🟢 抄底區間' if ahr_val < 0.45 else '🟡 合理區間' if ahr_val < 1.2 else '🔴 高估區間'
+    ahr_text, ahr_state = _ahr999_card(ahr_val)
     mvrv_state = '🔥 過熱頂部' if mvrv_z > 3.0 else '🟢 價值低估' if mvrv_z < 0 else '中性區域'
     _tvl_source = getattr(realtime_data, 'tvl_source', None) or 'DeFiLlama'
     _fr_source = getattr(realtime_data, 'funding_rate_source', None) or '即時 API 連線失敗'
@@ -820,7 +827,7 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
     _tvl_delta = '↑ 持續增長' if tvl_val > 0 else '↓ 資金流出'
     _etf_delta = '↑ 機構買盤' if etf_flow > 0 else '↓ 機構拋壓'
     l2_data = [
-        ('AHR999 囤幣指標', f'{ahr_val:.3f}', ahr_state, '本地計算 (Price/SMA200 × Price/PowerLaw)'),
+        ('AHR999 囤幣指標', ahr_text, ahr_state, '本地計算 (Price/SMA200 × Price/PowerLaw)'),
         ('MVRV Z-Score', f'{mvrv_z:.2f}', mvrv_state, '本地計算 (Price-SMA200)/σ200'),
         ('BTC 生態 TVL', _tvl_display, _tvl_delta, _tvl_source),
         ('ETF 淨流量(24h)', f'{etf_flow:+.1f}M', _etf_delta, '模擬估算 (價格變化 Proxy)'),

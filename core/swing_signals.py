@@ -2,6 +2,24 @@ import numpy as np
 import pandas as pd
 from typing import Optional
 
+FUNDING_ENTRY_MAX_8H = 0.05   # 進場條件⑤：資金費率（%／8h）須低於此值
+
+
+def resonance_advice(funding_rate: Optional[float], broken_stop: str = "") -> tuple:
+    """技術面 5 項全過時的「策略建議」(文字, 顏色)；波段頁與 LINE 日報共用。
+
+    只決定文字，不參與買賣判定。broken_stop：現價已跌破的防守線名稱，沒跌破傳空字串。
+    防守線先於資費判斷，與波段頁「賣出訊號優先於買進訊號」同順序。
+    """
+    if broken_stop:
+        return f"⚠️ 技術面共振，但現價低於防守線 ({broken_stop})，先不進場", "#ffeb3b"
+    if funding_rate is None or pd.isna(funding_rate):
+        return "🟡 技術面共振，但資金費率無資料，先確認費率再進場", "#ffeb3b"
+    if funding_rate >= FUNDING_ENTRY_MAX_8H:
+        return "⚠️ 技術面共振，但資金費率過熱，先不進場", "#ffeb3b"
+    return "🚀 動能共振！絕佳進場買點", "#00ff88"
+
+
 def compute_entry_mask(
     df: pd.DataFrame,
     entry_dist_min_pct: float = 0.0,

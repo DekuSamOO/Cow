@@ -184,7 +184,8 @@ def _wf_app():
     import handler.components.backtest_walkforward as w
     idx = pd.date_range("2024-01-01", periods=900, freq="D")
     c = np.linspace(100.0, 200.0, 900)
-    w.render(pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "SMA_50": c}, index=idx))
+    w.render(pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "SMA_50": c,
+                           "SMA_200": c, "EMA_20": c, "RSI_14": 60.0, "ATR": 1.0}, index=idx))
 
 
 def test_walkforward_label_sign_and_help(monkeypatch):

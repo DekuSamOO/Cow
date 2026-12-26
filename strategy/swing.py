@@ -276,13 +276,19 @@ def run_multitf_backtest(
     if daily_slice.empty:
         return pd.DataFrame(), 0.0, 0.0, 0, 0.0, {}
 
+    # 要求的濾網缺欄位就報錯，不可悄悄拿掉濾網照跑（結果會像有濾網，其實沒有）
+    need = (['SMA_200'] if daily_use_sma200 or daily_use_golden else []) + (['SMA_50'] if daily_use_golden else [])
+    missing = [c for c in need if c not in daily_slice.columns]
+    if missing:
+        raise ValueError(f"日線濾網缺欄位：{'、'.join(missing)}")
+
     # 初始全部允許
     daily_bull = pd.Series(True, index=daily_slice.index)
 
-    if daily_use_sma200 and 'SMA_200' in daily_slice.columns:
+    if daily_use_sma200:
         daily_bull = daily_bull & (daily_slice['close'] > daily_slice['SMA_200'].fillna(0))
 
-    if daily_use_golden and 'SMA_50' in daily_slice.columns and 'SMA_200' in daily_slice.columns:
+    if daily_use_golden:
         daily_bull = daily_bull & (daily_slice['SMA_50'] > daily_slice['SMA_200'].fillna(0))
 
     # shift(1)：日線條件以前一根收盤計算，避免當根先視

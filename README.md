@@ -69,7 +69,7 @@ core/
   term_ui.py          終端機畫框／排版／面板／K 線側欄／可中斷等待通用層（W-7，2026-07-06 自 BTC_WATCH.py 抽出），BTC_WATCH.py 與 watcher.py 共用單一來源
   momentum.py         時間序列動能（Time-Series Momentum, MOP 2012）純函數；參考訊號，未計入加權評分
   risk.py             ATR 風控框架純函數（停損位置用 ATR 倍數、風險報酬比），watcher／LINE 推播共用
-  swing_signals.py    Antigravity 波段進場（`compute_entry_mask`，5 合 1 過濾）／出場防守線（`compute_exit_mask`）布林遮罩，strategy/swing.py 與 walkforward_backtest.py 共用
+  swing_signals.py    Antigravity 波段進場（`compute_entry_mask`，5 合 1 過濾）／出場防守線（`compute_exit_mask`）布林遮罩，strategy/swing.py 與 walkforward_backtest.py 共用；`resonance_advice` 決定「策略建議」買點文字，波段頁與 LINE 日報共用
   pit_ladder.py       PiT 滾動分位階梯單一來源（2026-08-25 立，動機見 tests/radar_subitem_audit.py）
   data_sources.py     `FallbackChain` 資料源依序備援鏈（`build_btc_history_chain`／`build_btc_stitch_chain` 供 service/market_data 使用）
   http_client.py      `safe_get`／`safe_post` 統一請求封裝（自動重試、超時控制、User-Agent；POST 預設只重試連線未建立，見 `safe_post` 說明）
@@ -319,7 +319,7 @@ tests/
 使用者可從 UI 下拉選單自訂波段防守線（**SMA 50**, **EMA 20**, **SMA 200**）。當價格跌破選定均線時，即觸發紅色出場信號。選擇 EMA 20 時，進場參考線與防守線合併為同一條線，圖例自動更新為「EMA 20 (進場 ＆ 防守線)」，不重複繪製。
 
 #### 3. 輔助決策模組
-* **綜合策略建議**：依據當前乖離率、RSI、趨勢狀態，動態給出「絕佳進場買點」（資費過熱或無資料時改為提醒，不寫買點）、「離 EMA20 較遠，進場留意回檔」、「跌破短期均線觀望」等文字與顏色提示。
+* **綜合策略建議**：依據當前乖離率、RSI、趨勢狀態，動態給出「絕佳進場買點」（資費過熱、無資料或現價已跌破防守線時改為提醒，不寫買點）、「離 EMA20 較遠，進場留意回檔」、「跌破短期均線觀望」等文字與顏色提示。
 * **未平倉量 (OI) 監控**：即時抓取 Binance 永續合約 OI 與 60 秒變化率，輔助判斷趨勢是建倉推動還是平倉衰竭。
 * **倉位計算機（固定比例風險，非 Kelly 公式）**：輸入總本金與單筆風險（預設 2%、上限 10%），依據進場價與止損價距離（風險金額÷停損距離），自動計算開倉 BTC 數量與建議槓桿。
 
@@ -521,6 +521,16 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.86 (2026-12-26)
+
+v3.85 審查另外找到的四個問題。評分權重與買進條件都沒改。
+
+- **fix(swing)**: 現價低於所選防守線時，「策略建議」不再寫「絕佳進場買點」，改寫「技術面共振，但現價低於防守線，先不進場」，與下方的賣出訊號一致
+- **fix(notify)**: LINE 日報的「策略建議」納入資金費率，與波段頁共用 `core/swing_signals.py::resonance_advice`；過熱（≥ 0.05%）或抓不到時不寫買點。也看防守線：現價低於 SMA50（固定，即波段頁預設值）時改寫「先不進場」
+- **fix(backtest)**: 技術指標整組算失敗時，回測分頁的波段、雙幣、多週期、Walk-Forward、雷達回放顯示「無法回測」並停住。以前雙幣與 Walk-Forward 會當掉、多週期會拿掉年線濾網照跑、雷達回放整段是 0 分。`run_multitf_backtest` 被要求用某個濾網卻缺欄位時直接報錯
+- **fix(dashboard)**: AHR999 缺值時顯示「無資料」，不再顯示「高估區間」
+- **test**: 新增 `tests/test_review_followups2_20261226.py`
 
 ### v3.85 (2026-12-26)
 
