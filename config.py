@@ -209,6 +209,7 @@ LEVERAGE_AHR999_MAX: float = 0.40
 LEVERAGE_MIN_DAYS_FROM_ATH: int = 300
 # 窗口內分批節奏：回測 6 種方案，每 14 天 1/6（6 批）最佳（平均成本距真底 +12.4%，
 # 一次全押為 +16.6%）。窗口關閉即停止投入，剩餘留到下一個窗口。
+# 哨兵第 2 批起比回測早一個訊號日推（見 core/leverage_window.py 檔頭），已知、維持。
 LEVERAGE_BATCH_DAYS: int = 14
 LEVERAGE_BATCH_COUNT: int = 6
 # 一次性人工校正（2026-11-19 使用者裁定）：第 2 批在訊號日 8 自主提前投入，哨兵不知道。

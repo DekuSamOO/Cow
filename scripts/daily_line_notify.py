@@ -354,7 +354,7 @@ def get_decision_data():
                     summary["swing_advice"] = "🚀 動能共振！絕佳進場買點"
                     summary["swing_advice_color"] = "#00ff88"
                 elif ema_dist > 1.5:
-                    summary["swing_advice"] = "📈 趨勢偏多，但乖離過大不宜追高"
+                    summary["swing_advice"] = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
                     summary["swing_advice_color"] = "#ffeb3b"
                 else:
                     summary["swing_advice"] = "🟡 多頭排列，等待動能指標轉強"

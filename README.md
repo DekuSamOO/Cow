@@ -112,7 +112,7 @@ strategy/
 scripts/
   move_attribution.py      BTC 異常波動歸因（2026-10-30）：視窗內 15 分 K 收盤價最大峰谷當事件區間，六幣（BTC/ETH/SOL/XRP/BNB/DOGE）比同步（起動時間差 ≤30 分）、照比例（對 BTC 的 beta，取前 30 天 1h 報酬、時間戳對齊）、殘差 z（|z|≥2 標「個別幣多跌一截」），疊加幣安−Coinbase 價差、BTC 永續 OI、資金費率、`db/macro_events.json` 與美股開收盤時點、標普期貨／美元指數／美債（Yahoo）、RSS 新聞標題，判定「全市場／BTC 個別／混合」。只讀公開 API 與本地 JSON、不寫檔不推播；門檻為描述性、未經回測，**不改任何 SOP 動作**；待庵 agent〈波動歸因模式〉呼叫。`--hours`、`--end`（台北時間）、`--json`；測試 `tests/test_move_attribution.py`
   daily_line_notify.py     GitHub Actions 雲端自動推播腳本（Kraken 備援，台灣 09:30 / 13:30 / 18:30 一天 3 次，含新聞輿情、逃頂警報分級/分數Δ/遲滯狀態機、OI 快照過期警告、週日傍晚場次加推文字週報，時段閘門 hour<17 早退使本地/手動執行也僅傍晚才發；另含 maybe_send_leverage_window_alert 每日低檔加碼哨兵，AHR999 與距 ATH 兩道閘門同時成立即啟動低檔加碼、**分批以「訊號日」累計、解除只暫停不歸零；成立與解除兩條計數皆同日去重（計日曆天不計場次）**；另含 maybe_send_bear_bottom_confirm_alert 熊市結束哨兵，成立即只推一次、語意為「本輪熊市視為結束→低檔加碼可能不再觸發」，推播直接附 `d3_grid_plan` 算好的 L=2 網格下限/上限/格數/強平粗估，**馬丁不換現貨、續跑當網格的強平緩衝**（2026-08-26 拍板取代舊版「馬丁全額換現貨」，vault `1a BTC部位SOP` 情境二 F-2）；推播另附例外註記：本輪情境一已觸發過低檔加碼、B 沒投完時，保證金改為剩餘 B、馬丁已平倉無緩衝、不回填 `D3_GRID_LIQ_PRICE`（2026-11-12 拍板）；c1 與 c3 互斥時另推一次熊市結束死結告警（`_maybe_send_d3_deadlock_alert`，解除即清旗標）；另含 maybe_send_d3_grid_buffer_alert，現價跌破 `config_private.D3_GRID_LIQ_PRICE × 1.10` 推一次「兩台馬丁全平注資」（`D3_GRID_LIQ_PRICE` 為 None 時整段略過）。低檔加碼與熊市結束的判定邏輯與門檻皆委由 `core/leverage_window`，本檔只負責取數與組推播文案；另含 maybe_send_hedge_batch_alert 套保分批建倉哨兵 G3，門檻與視窗取自 `core/sentinel_board`，RSI 一律用**收完的日線收盤**、每批只推一次、**兩源對拍通過才推建倉**（主源 `fetch_market_data` 日線 vs 對拍源 15m DB 重採樣成 1D＝回測口徑；分歧或對拍源不可得改推「先不要建倉」每批一次；對拍源只落後 1 天視為 DB 尚未 push、本場不推），收完日線落後超過 `HEDGE_MAX_CLOSED_BAR_LAG_DAYS`=1 天不推建倉。**共用守門兩道**：`_maybe_send_data_gap_alert`（低檔加碼／熊市結束／熊市結束網格緩衝／套保建倉四個會影響下單的哨兵取不到資料就推「[哨兵失明]」，恢復清旗標；逃頂與合成行動刻意不納入）、`_state_chain_broken`（還原到的 state artifact 超過 `STATE_STALE_HOURS`=30 小時就不送「只推一次」的建倉類指示、改推「[狀態鏈斷裂]」，套用於套保建倉與熊市結束））
-  price_alert.py           GitHub Actions 每小時價格警報（cron-job.org 每小時第 47 分 dispatch、GitHub cron 第 17 分備援；防守線＝config.ALERT_PRICE_LOW；文案由 config.DEFENSE_LADDER 三階推移表動態組裝，含同日去重 + armed 遲滯：跌破推一次、回升門檻+$500 才重新武裝。觸發價/釋出量等真實數字自 2026-07-06 起改由私有來源載入，見 config_private.py.example。**2026-08-21 起 ALERT_PRICE_LOW 與第 1 階觸發價解耦**——馬丁止盈重啟會讓階梯觸發價上飄並改變執行順序，警報價則刻意不跟漲，定位為「高於全部三階、留足台股 T+2 的獨立預警價」，守門判準為 >= 而非 ==。**2026-11-13 起 LINE 首響改送 Flex**（`builders.build_defense_flex`），Flex 被拒時自動退回純文字；三連響與 Telegram 維持文字。**防守事件期間**：再下探到 `DEFENSE_LADDER` 某一階觸發價另推該階到價（2026-11-20，每階每事件一次、rearm 清空）；警報後 `DEFENSE_DECISION_WINDOW_H`=24 小時決策窗內依 `DEFENSE_REMINDER_HOURS`（1/2/3/6/12/18/24 小時）重推提醒、屆滿未行動＝預設不防守；跌破 `PREREG_PESSIMISTIC_FLOOR` 推 PREREG 事前保險絲〔決策卡一律走「不防守」〕；推送失敗不前進 state、下一小時重送）
+  price_alert.py           GitHub Actions 每小時價格警報（cron-job.org 每小時第 47 分 dispatch、GitHub cron 第 17 分備援；防守線＝config.ALERT_PRICE_LOW；文案由 config.DEFENSE_LADDER 三階推移表動態組裝，armed 遲滯：跌破推一次、回升門檻+$500 才重新武裝，重新武裝後同一天再跌破也會再推（v3.83）。觸發價/釋出量等真實數字自 2026-07-06 起改由私有來源載入，見 config_private.py.example。**2026-08-21 起 ALERT_PRICE_LOW 與第 1 階觸發價解耦**——馬丁止盈重啟會讓階梯觸發價上飄並改變執行順序，警報價則刻意不跟漲，定位為「高於全部三階、留足台股 T+2 的獨立預警價」，守門判準為 >= 而非 ==。**2026-11-13 起 LINE 首響改送 Flex**（`builders.build_defense_flex`），Flex 被拒時自動退回純文字；三連響與 Telegram 維持文字。**防守事件期間**：再下探到 `DEFENSE_LADDER` 某一階觸發價另推該階到價（2026-11-20，每階每事件一次、rearm 清空）；警報後 `DEFENSE_DECISION_WINDOW_H`=24 小時決策窗內依 `DEFENSE_REMINDER_HOURS`（1/2/3/6/12/18/24 小時）重推提醒、屆滿未行動＝預設不防守；跌破 `PREREG_PESSIMISTIC_FLOOR` 推 PREREG 事前保險絲〔決策卡一律走「不防守」〕；推送失敗不前進 state、下一小時重送）
   test_flex_message.py     本地端測試 LINE Flex Message 排版的除錯腳本（送出前過 `service.notification.core._outbound_allowed()` 閘門：本機預設只印摘要、不送；明確設 `DRY_RUN=0` 才會真送）
   test_compare_backtest.py 驗證腳本：對相同參數同時執行 swing.py 與 Walk-Forward，確認結果量級一致
   stock_profile.py         個股評價資料收集器（台股／美股／海外掛牌〔如 LSE 的 `XNAS.L`〕通用，供 `stock-evaluator` agent；`--json` 供程式消費；非台股的成交額單位跟 Yahoo meta 幣別走，流動性分級只有 TWD／USD 兩組門檻，其他幣別明示「未分級」）：一支代號進、結構化 profile 出（無效代號如空字串、單獨 `USDT` 只印一行錯誤、exit 1）。**決定性資料收集在程式、判讀留給 agent**——同一支股票同一天跑兩次必須得到同一組數字。價格走 Yahoo（`service.ohlc_universal`，兩市場同一路徑）／台股技術面走 tw_stock_climber DB 的 **Adj_Close**（open/high/low 同乘還原因子一起還原）＋估值籌碼 TDCC／美股僅 OHLCV（無免費籌碼源，這是事實不是疏漏）／型態呼叫 climber `analyzers.panel_indicators` 純函式（兩市場共用同一份判定邏輯）。輸出含 `run_at`（執行時鐘）／`data_as_of`／`chip.as_of`／`chip.tdcc.as_of` 四個時間戳分明、`price_source` 來源追蹤、`tech_coverage` 母體涵蓋率、結構化 `radar.*.dims`（含各維 `sub` 原始數值）。**刻意不輸出綜合「可炒性總分」**（把未回測維度加權會讓人以為它經過驗證，CONSTITUTION 8-12）
@@ -319,7 +319,7 @@ tests/
 使用者可從 UI 下拉選單自訂波段防守線（**SMA 50**, **EMA 20**, **SMA 200**）。當價格跌破選定均線時，即觸發紅色出場信號。選擇 EMA 20 時，進場參考線與防守線合併為同一條線，圖例自動更新為「EMA 20 (進場 ＆ 防守線)」，不重複繪製。
 
 #### 3. 輔助決策模組
-* **綜合策略建議**：依據當前乖離率、RSI、趨勢狀態，動態給出「絕佳進場買點」、「乖離過大不宜追高」、「跌破短期均線觀望」等文字與顏色提示。
+* **綜合策略建議**：依據當前乖離率、RSI、趨勢狀態，動態給出「絕佳進場買點」、「離 EMA20 較遠，進場留意回檔」、「跌破短期均線觀望」等文字與顏色提示。
 * **未平倉量 (OI) 監控**：即時抓取 Binance 永續合約 OI 與 60 秒變化率，輔助判斷趨勢是建倉推動還是平倉衰竭。
 * **倉位計算機（固定比例風險，非 Kelly 公式）**：輸入總本金與單筆風險（預設 2%、上限 10%），依據進場價與止損價距離（風險金額÷停損距離），自動計算開倉 BTC 數量與建議槓桿。
 
@@ -521,6 +521,16 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.83 (2026-12-26)
+
+使用者拍板的四項。評分權重、買進條件、分批節奏都沒改。
+
+- **fix(alert)**: 防守線同一天「跌破 → 回升到重新武裝線 → 再跌破」，第二次照樣推完整警報（舊版每曆日最多一次，要隔天才推）。沒回升到重新武裝線的來回震盪仍只算一次
+- **fix(watch)**: BTC_WATCH 的 OI 分位改用與總經頁相同的 `service.market_snapshot.get_oi_stats`（90 日、U＋幣本位），逃頂分的 OI 項因此會變。快照不足、U 或幣本位 OI 任一邊抓失敗，或非 BTC 幣對，仍用近 30 日 U 本位；畫面標出實際用了幾日
+- **fix(swing)**: 波段建議文字「乖離過大不宜追高」改為「離 EMA20 較遠，進場留意回檔」，不再與同頁的買進條件互相矛盾；買進條件沒有加乖離上限
+- **docs(leverage)**: 註明低檔加碼第 2 批起比回測早一個訊號日推，維持現行節奏
+- **test**: 新增 `tests/test_decisions_20261226.py`
 
 ### v3.82 (2026-12-26)
 

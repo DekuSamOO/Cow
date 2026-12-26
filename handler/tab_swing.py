@@ -333,7 +333,7 @@ def render(btc, curr, funding_rate, proxies,
             swing_advice = "🚀 動能共振！絕佳進場買點"
             swing_advice_color = "#00ff88"
         elif ema_dist > 1.5:
-            swing_advice = "📈 趨勢偏多，但乖離過大不宜追高"
+            swing_advice = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
             swing_advice_color = "#ffeb3b"
         else:
             swing_advice = "🟡 多頭排列，等待動能指標轉強"

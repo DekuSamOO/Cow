@@ -10,8 +10,9 @@ scripts/price_alert.py
   - BTC < config.PREREG_PESSIMISTIC_FLOOR → PREREG 事前保險絲：決策卡一律走「不防守」
     （2026-11-20 立；每次跌破推一次，rearm 時清除）
 
-防重複推播：使用 alert_state.json 記錄今日已推播的警報，
-每個警報每個曆日最多推一次，避免 BTC 在門檻附近震盪時狂轟。
+防重複推播：alert_state.json 的 armed_defense（遲滯）。跌破推一次後解除武裝，
+要回升到「門檻＋ALERT_PRICE_REARM_GAP」才重新武裝；重新武裝後再跌破就是新事件，
+同一天也照推（2026-12-26 使用者拍板；之前另有「每曆日最多一次」，當天第二次跌破會漏推）。
 """
 
 import json
@@ -79,11 +80,6 @@ def _save_state(state: dict) -> None:
 def _now() -> datetime:
     """UTC now（抽函式供測試凍結時間；main 內日期/窗計時一律同源自此）。"""
     return datetime.now(timezone.utc)
-
-
-def _should_alert(last_date: str | None) -> bool:
-    """當日曆日與上次推播日期不同時才推播（每天最多一次）。"""
-    return last_date != _now().date().isoformat()
 
 
 def _due_reminder_idx(elapsed_h: float, sent_idx: int) -> int:
@@ -222,7 +218,7 @@ def main() -> None:
     # 里程碑重推短提醒，屆滿推「窗關閉＝預設不防守（U5-②）」後本事件靜默直到 rearm。
     rearm_price = ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP
     if price <= ALERT_PRICE_LOW:
-        if armed and _should_alert(state.get("last_defense_date")):
+        if armed:
             print(f"🛡️  防守事件：BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，發送防守警報（三連響）")
             # 以 LINE 為準：只有 Telegram 送到也算失敗——維持武裝、下一小時整組重送
             # （重複一則 Telegram 的代價遠小於全量防守訊息遺失）
@@ -257,8 +253,7 @@ def main() -> None:
                 else:
                     print(f"ℹ️  決策窗內（{elapsed_h:.1f}h），下個里程碑未到，略過。")
         else:
-            reason = ("今日已推播" if armed
-                      else f"事件已收尾（回升至 ${rearm_price:,.0f} 才重新武裝）")
+            reason = f"事件已收尾（回升至 ${rearm_price:,.0f} 才重新武裝）"
             print(f"ℹ️  BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，{reason}，略過。")
         # 階梯到價：只在事件進行中（已推過首響、尚未 rearm）判斷，與決策窗是否關閉無關
         if not state.get("armed_defense", True) and state.get("defense_event_start"):

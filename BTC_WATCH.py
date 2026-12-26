@@ -147,14 +147,18 @@ class BitcoinMonitor:
             print(f"資金費率擷取失敗：{e}")
             return None
 
-    def get_oi_stats(self):
+    def get_oi_stats(self, md=None):
         """
         OI 統計（取代舊「相鄰兩輪 60s 差值」失效邏輯）：
           - 5m×13 ≈ 1 小時滾動 ΔOI%（清洗/堆積；底部與逃頂共用）
-          - 1d×30 → 當前 OI 在近 30 日的百分位（逃頂過載；底部 _score 不用）
-        回傳 {change_1h_pct, percentile, is_near_high}；失敗的項為 None。
+          - 分位（逃頂過載；底部 _score 不用）：
+            BTC → 與總經頁同一支 service.market_snapshot.get_oi_stats（90 日、U＋幣本位；
+            2026-12-26 使用者拍板統一，原本這裡是 30 日 U 本位，同一天兩邊分數可差 10 分）
+            其他幣對、或 BTC 的快照不足／幣本位 OI 抓失敗 → 1d×30 的 U 本位近 30 日分位
+        回傳 {change_1h_pct, percentile, is_near_high, pct_days}；失敗的項為 None。
         """
-        stats = {"change_1h_pct": None, "percentile": None, "is_near_high": None}
+        stats = {"change_1h_pct": None, "percentile": None, "is_near_high": None,
+                 "pct_days": None}
         s = self._session()
         try:
             short = s.get(f"{self.fdata_url}/openInterestHist",
@@ -165,6 +169,17 @@ class BitcoinMonitor:
                 stats["change_1h_pct"] = (vals[-1] / vals[0] - 1) * 100
         except Exception as e:
             print(f"OI 短期統計失敗：{e}")
+        # U 本位或幣本位任一邊抓失敗會以 0 計，總量偏低 → 不可拿去跟兩者合計的歷史比
+        if self.is_btc and md and md.get("u_oi") and md.get("coin_oi_btc"):
+            try:
+                from service.market_snapshot import get_oi_stats as _snap_oi
+                snap = _snap_oi(md["total_oi"])
+                if snap.get("percentile") is not None:
+                    stats.update(percentile=snap["percentile"],
+                                 is_near_high=bool(snap["is_near_high"]), pct_days=snap["n"])
+                    return stats
+            except Exception as e:
+                print(f"OI 快照分位失敗，改用近 30 日：{e}")
         try:
             daily = s.get(f"{self.fdata_url}/openInterestHist",
                           params={"symbol": self.symbol, "period": "1d", "limit": 30},
@@ -174,6 +189,7 @@ class BitcoinMonitor:
                 cur = dv[-1]
                 stats["percentile"] = sum(1 for v in dv if v <= cur) / len(dv) * 100
                 stats["is_near_high"] = cur >= max(dv) * 0.99
+                stats["pct_days"] = len(dv)
         except Exception as e:
             print(f"OI 分位統計失敗：{e}")
         return stats
@@ -505,7 +521,7 @@ class BitcoinMonitor:
         # 缺的那個字元寬度，讓千位符號分隔的數字跟上面 4 行的 $ 後數字對齊在同一欄。
         quote.append(f"  總持倉量       {md['total_oi']:>12,.0f} {self.oi_unit} （U {md['u_oi']:,.0f} + 幣本位 {md['coin_oi_btc']:,.0f}）")
         oi_line = "✕ 擷取失敗" if ch is None else f"{ch:+.2f}% (1h滾動)"
-        pct_line = "" if pct is None else f"  |  近30日分位 {pct:.0f}%"
+        pct_line = "" if pct is None else f"  |  近{oi_stats.get('pct_days') or 30}日分位 {pct:.0f}%"
         # W1：OI 24h 兩種單位並列（價格大跌時美元口徑會吃掉新開部位，2026-12-03 幣 +14.7%／USD +2.0%）
         lev = lev or {}
         oi24 = _lev.oi_24h_text(lev.get("oi24_coin"), lev.get("oi24_usd"))
@@ -619,7 +635,7 @@ class BitcoinMonitor:
                 time.sleep(10)
                 continue
             funding = self.get_funding_rate()
-            oi_stats = self.get_oi_stats()
+            oi_stats = self.get_oi_stats(md)
 
             top = low = trend = mom = None
             if _COW_OK:
