@@ -19,6 +19,7 @@ import numpy as np
 
 from strategy.dual_invest import (_RISK_FREE_FALLBACK, get_current_suggestion,
                                   calculate_ladder_strategy, get_dynamic_risk_free_rate)
+from handler.components._utils import stop_if_no_indicators
 
 
 def _make_dual_cache_key(btc: pd.DataFrame, t_days: int, current_price: float) -> str:
@@ -163,6 +164,8 @@ def _build_ladder_chart(btc: pd.DataFrame, suggestion: dict,
 
 def render(btc, realtime_data):
     st.markdown("### 💰 雙幣理財顧問 (Dual Investment)")
+    if stop_if_no_indicators(btc):
+        return
 
     # 與定價同一個利率來源（DeFiLlama 的 Aave USDT，帶 1 小時快取）。
     # 2026-12-26 前這裡是 5%±0.5 的亂數，卻標成 Aave 活存

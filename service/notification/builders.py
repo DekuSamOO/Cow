@@ -893,6 +893,14 @@ def build_flex_message(s):
             "color": "#E67E22", "size": "xs", "wrap": True, "margin": "sm",
         })
 
+    # 計分用的資費（日均與最新一筆）都抓不到：該項是 0 分，要講明是沒資料而不是不過熱
+    fund_sub = ((s.get("escape_signals") or {}).get("derivatives") or {}).get("sub") or {}
+    if "funding_ann" in fund_sub and fund_sub["funding_ann"] is None:
+        body_contents.append({
+            "type": "text", "text": "⚠️ 資金費率無資料，逃頂／抄底分未含這一項",
+            "color": "#E67E22", "size": "xs", "wrap": True, "margin": "sm",
+        })
+
     # 1. 季節徽章（冬季 — 深熊底部）
     season_box = _build_season_box(s)
     if season_box:

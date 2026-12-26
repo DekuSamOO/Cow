@@ -21,6 +21,8 @@ from plotly.subplots import make_subplots
 import pandas as pd
 import numpy as np
 
+from handler.components._utils import stop_if_no_indicators
+
 # 共通卡片樣式設定
 CARD_STYLE = """
 <div style="
@@ -209,6 +211,8 @@ def render(btc, curr, funding_rate, proxies,
     波段狙擊 Tab 渲染入口
     """
     st.markdown("### 🌊 Antigravity v4 核心策略引擎")
+    if stop_if_no_indicators(btc):
+        return
 
     # 讓使用者設定出場條件
     st.markdown("##### 🛡️ 防守策略設定")
@@ -333,8 +337,16 @@ def render(btc, curr, funding_rate, proxies,
 
     if is_bull_trend:
         if 0 <= ema_dist <= 1.5 and rsi > 50 and macd_safe > macd_sig_safe and adx_val > 20:
-            swing_advice = "🚀 動能共振！絕佳進場買點"
-            swing_advice_color = "#00ff88"
+            # 這裡等於六項裡除了資費的 5 項全過；資費沒過就不可寫「買點」，否則和下方判定矛盾
+            if not_overheated:
+                swing_advice = "🚀 動能共振！絕佳進場買點"
+                swing_advice_color = "#00ff88"
+            elif funding_missing:
+                swing_advice = "🟡 技術面共振，但資金費率無資料，先確認費率再進場"
+                swing_advice_color = "#ffeb3b"
+            else:
+                swing_advice = "⚠️ 技術面共振，但資金費率過熱，先不進場"
+                swing_advice_color = "#ffeb3b"
         elif ema_dist > 1.5:
             swing_advice = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
             swing_advice_color = "#ffeb3b"

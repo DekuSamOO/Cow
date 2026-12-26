@@ -68,13 +68,15 @@ def get_decision_data():
         if btc_df is None or btc_df.empty: btc_df = read_btc_daily()
         
         funding_df = _fetch_funding_rate_history()
-        latest_funding = 0.0
+        latest_funding = None
         if not funding_df.empty:
             latest_funding = funding_df['fundingRate'].iloc[-1]
             from core.relative_high import FUNDING_HOT_8H   # 門檻收回 core 單一來源
             f_is_hot = latest_funding >= FUNDING_HOT_8H
             summary["funding_text"] = f"{'🔴' if f_is_hot else '🟢'} {latest_funding:.4f}%"
             summary["funding_color"] = "#ff4b4b" if f_is_hot else "#00ff88"
+        else:
+            summary["funding_text"] = "⚪ 無資料"
 
         if not btc_df.empty:
             btc_df = calculate_technical_indicators(btc_df)
@@ -87,7 +89,8 @@ def get_decision_data():
             
             curr['close'] = current_price
             summary["price"] = f"${current_price:,.0f}"
-            curr['funding_rate'] = latest_funding
+            if latest_funding is not None:
+                curr['funding_rate'] = latest_funding
             
             # MA200 狀態
             ma200 = curr.get('SMA_200', 0)

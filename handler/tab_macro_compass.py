@@ -37,6 +37,7 @@ from core.season_forecast import (
     CYCLE_HISTORY,
 )
 from core.bottom_floors import compute_all_bottom_estimates
+from handler.components._utils import stop_if_no_indicators
 from core.action_ensemble import compute_composite_action, POSITION_NOTE, CRYPTO_ACTION_NOTES
 from core.relative_high import (compute_relative_high, compute_cycle_top_estimates,
                                 compute_cycle_top_state, FUNDING_HOT_8H, FUNDING_BASELINE_8H)
@@ -652,6 +653,8 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
     """
     st.subheader('🧭 長週期羅盤 (Macro Cycle Compass)')
     st.caption('整合長週期技術指標、鏈上數據與宏觀環境，量化市場所處的週期位置')
+    if stop_if_no_indicators(btc):
+        return
     # ov = service/overview.OverviewMetrics（含 fallback 解析後的速覽指標）；此處 unpack
     # 維持下方既有變數名，避免大面積改動
     funding_rate, tvl_val = ov.funding_rate, ov.tvl

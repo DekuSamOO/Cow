@@ -161,7 +161,7 @@ def get_decision_data():
         btc_df, _ = fetch_market_data()
         funding_df = _fetch_funding_rate_history()
 
-        latest_funding = 0.0
+        latest_funding = None   # 抓不到就是 None；用 0 會被當成「中性」
         if not funding_df.empty:
             latest_funding = funding_df['fundingRate'].iloc[-1]
             # 門檻收回 core 單一來源（原硬編 0.03；見 core.relative_high.FUNDING_HOT_8H）
@@ -169,6 +169,8 @@ def get_decision_data():
             f_is_hot = latest_funding >= FUNDING_HOT_8H
             summary["funding_text"] = f"{'🔴' if f_is_hot else '🟢'} {latest_funding:.4f}%"
             summary["funding_color"] = "#ff4b4b" if f_is_hot else "#00ff88"
+        else:
+            summary["funding_text"] = "⚪ 無資料"
 
         if not btc_df.empty:
             # 補齊所有指標計算以對齊羅盤分數
@@ -211,7 +213,8 @@ def get_decision_data():
             # 週報用：近 7 日價格統計（週日傍晚場次 maybe_send_weekly_summary 取用）
             summary.update(week_price_stats(btc_df, current_price))
             summary["current_price"] = current_price
-            curr['funding_rate'] = latest_funding
+            if latest_funding is not None:
+                curr['funding_rate'] = latest_funding
 
             # MA200 狀態標籤
             ma200 = curr.get('SMA_200', 0)
