@@ -86,7 +86,8 @@ def _build_floor_support_box(s):
     rows = []
     current_price = s.get("current_price") or 0
     for label, floor in items:
-        if floor is None or current_price <= 0:
+        # 寫成 not > 0：0、負值、NaN 都跳過（0 會除以零，整張卡建不出來）
+        if floor is None or not floor > 0 or not current_price > 0:
             continue
         diff_pct = (current_price - floor) / floor * 100
         sign = "+" if diff_pct >= 0 else ""

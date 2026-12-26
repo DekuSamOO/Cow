@@ -41,8 +41,8 @@ class WalkForwardBacktester:
 
     def __init__(self):
         # 365：BTC 為 365 日市場（刻意值，有契約測試保護）。
-        # 註：swing.py 日頻 Sharpe 用 252，兩引擎年化因子不同 → 跨引擎 Sharpe 不可直接比較
-        # （差約 sqrt(365/252)≈1.20 倍）。此為已知次要差異，不在本次調整範圍。
+        # swing.py 日頻 Sharpe 自 v3.84 起也用 365；但那邊沒扣無風險利率（這裡扣 2%），
+        # 跨引擎 Sharpe 仍有小差異。
         self.annual_days = 365
         self.risk_free   = 0.02
         logger.info('WalkForwardBacktester 初始化')

@@ -92,12 +92,12 @@ def render(btc):
         wf_atr_sl = st.slider(
             "ATR 停損倍數",
             min_value=0.5, max_value=3.0, value=2.0, step=0.25, key="wf_atr_sl",
-            help="停損線 = 進場價 - ATR×倍數",
+            help="停損線 = 進場當日收盤價 - ATR×倍數（進場價是當日開盤）",
         )
         wf_atr_tp = st.slider(
             "ATR 目標倍數",
             min_value=1.0, max_value=5.0, value=3.0, step=0.25, key="wf_atr_tp",
-            help="目標線 = 進場價 + ATR×倍數",
+            help="目標線 = 進場當日收盤價 + ATR×倍數（進場價是當日開盤）",
         )
         if wf_exit_mode == "simple":
             wf_scan = 1
@@ -174,7 +174,7 @@ def render(btc):
                 x=entry_dates, y=entry_prices,
                 mode='markers+text', name='進場',
                 marker=dict(color='#00ff88', symbol='triangle-up', size=10),
-                text=[f"+{p:.0f}" for p in wf_trades['pnl_pct'].values],
+                text=[f"{p:+.0f}" for p in wf_trades['pnl_pct'].values],
                 textposition='top center',
             ))
 
@@ -221,8 +221,8 @@ def render(btc):
 
             **六層出場機制（優先級）**：
             ① Climax Exit：正乖離>30% 或爆量+長上影線（隔日強制）
-            ② ATR 停損：跌破進場 - {wf_atr_sl:.2f}×ATR
-            ③ ATR 目標：達到進場 + {wf_atr_tp:.2f}×ATR
+            ② ATR 停損：跌破進場當日收盤 - {wf_atr_sl:.2f}×ATR
+            ③ ATR 目標：達到進場當日收盤 + {wf_atr_tp:.2f}×ATR
             ④ Chandelier：最高 - 2.0×ATR（追蹤止利）
             ⑤ Time Stop：持倉≥15日 且 淨報酬<5%
             ⑥ EMA 停損：跌破 {wf_exit_ma}

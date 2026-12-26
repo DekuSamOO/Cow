@@ -335,7 +335,7 @@ class TestLivePriceBasis:
         row = _make_indicator_row(50_000)
         new = calculate_ladder_strategy(row, "BUY_LOW", price=40_000)
         assert new[0]["Strike"] == pytest.approx(39_400)
-        assert new[0]["Distance"] == pytest.approx((40_000 / 39_400 - 1) * 100)
+        assert new[0]["Distance"] == pytest.approx((1 - 39_400 / 40_000) * 100)
 
     def test_suggestion_passes_live_price_to_both_ladders(self):
         from strategy.dual_invest import get_current_suggestion

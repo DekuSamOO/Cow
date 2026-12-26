@@ -247,7 +247,9 @@ def render(btc, curr, funding_rate, proxies,
     # 條件計算
     bull_ma        = curr['close'] > curr['SMA_200']
     bull_rsi       = curr.get('RSI_14', 50) > 50
-    not_overheated = funding_rate < 0.05
+    # 費率抓不到時是 None：不算通過、也不算過熱，畫面標「無資料」
+    funding_missing = funding_rate is None
+    not_overheated = not funding_missing and funding_rate < 0.05
 
     macd_val   = curr.get('MACD_12_26_9') or curr.get('MACD', 0)
     macd_sig   = curr.get('MACDs_12_26_9') or curr.get('MACD_Signal', 0)
@@ -302,7 +304,8 @@ def render(btc, curr, funding_rate, proxies,
     with r2c1:
         st.markdown(make_condition_card("④ 趨勢成型 (ADX > 20)", adx_trending, extra_text=f"({adx_val:.1f})", fail_text="❌ 盤整"), unsafe_allow_html=True)
     with r2c2:
-        st.markdown(make_condition_card("⑤ 資金健康 (費率 < 0.05%)", not_overheated, fail_text="⚠️ 過熱"), unsafe_allow_html=True)
+        st.markdown(make_condition_card("⑤ 資金健康 (費率 < 0.05%)", not_overheated,
+                                        fail_text="⚠️ 無資料" if funding_missing else "⚠️ 過熱"), unsafe_allow_html=True)
     with r2c3:
         st.markdown(make_condition_card("⑥ 站上短均 (Price ≥ EMA20)", above_ema20, fail_text="❌ 未達標"), unsafe_allow_html=True)
 
@@ -393,6 +396,9 @@ def render(btc, curr, funding_rate, proxies,
         elif can_long:
             st.success("🟢 **買進訊號 (BUY)**\n\n進場條件全數通過，多頭動能確認！")
             st.metric("建議止盈價", f"${curr['BB_Upper']:,.0f}", "布林上軌壓力")
+        elif funding_missing and bull_ma and bull_rsi and bull_macd and adx_trending and above_ema20:
+            st.warning("🟡 **其餘 5 項都通過，只缺資金費率**\n\n費率抓不到，無法判定買進；請自行確認費率低於 0.05%。")
+            st.metric("波段防守價", f"${stop_price:,.0f}", f"{_ma_label(exit_ma_key)}")
         else:
             st.info("🔵 **持倉續抱 / 觀望 (HOLD / WAIT)**\n\n等待明確進出場信號。")
             st.metric("波段防守價", f"${stop_price:,.0f}", f"{_ma_label(exit_ma_key)}")
@@ -408,7 +414,9 @@ def render(btc, curr, funding_rate, proxies,
 
         st.metric(
             f"建議防守價 ({_ma_label(exit_ma_key)})", f"${stop_price:,.0f}",
-            f"預計虧損幅度 -{risk_dist_pct * 100:.2f}%",
+            (f"預計虧損幅度 -{risk_dist_pct * 100:.2f}%" if risk_dist_pct >= 0
+             else f"現價已低於防守價 {-risk_dist_pct * 100:.2f}%"),
+            delta_color="normal" if risk_dist_pct >= 0 else "off",   # 跌破時不可顯示成綠色
         )
         if risk_dist_pct < 0:
             st.error("⚠️ 當前價格已低於建議止損價！")
@@ -437,7 +445,7 @@ def render(btc, curr, funding_rate, proxies,
     d_cap_col, d_risk_col = st.columns(2)
     with d_cap_col:
         capital = st.number_input(
-            "總本金 (USDT)", value=int(capital) if capital else 10_000, step=1_000,
+            "總本金 (USDT)", value=int(capital) if capital else 10_000, min_value=1, step=1_000,
         )
     with d_risk_col:
         risk_per_trade = st.number_input(

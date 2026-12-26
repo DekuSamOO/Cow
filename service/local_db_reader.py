@@ -111,7 +111,7 @@ def read_btc_15m(start_date: str = "2017-01-01", end_date: Optional[str] = None)
 
     參數：
       start_date : "YYYY-MM-DD" 格式，預設 2017-01-01
-      end_date   : "YYYY-MM-DD" 格式，預設為今天
+      end_date   : "YYYY-MM-DD" 格式，含當天整天（UTC，到 23:45 那根）；預設為現在
 
     回傳：DatetimeIndex（UTC 去時區）的 OHLCV DataFrame，15m 間隔
     """
@@ -121,7 +121,8 @@ def read_btc_15m(start_date: str = "2017-01-01", end_date: Optional[str] = None)
 
     # UTC-aware timestamps prevent 8-hour offset bug when running in UTC+8 (Taiwan)
     start_dt = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    end_dt   = (datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    end_dt   = (datetime.strptime(end_date, "%Y-%m-%d").replace(
+                    hour=23, minute=59, second=59, tzinfo=timezone.utc)
                 if end_date else datetime.now(timezone.utc))
 
     start_ms = int(start_dt.timestamp() * 1000)

@@ -32,6 +32,12 @@ def render(btc, ahr_threshold=None):
         ("2024-10", "2025-01"),
     ]
 
+    # 指標計算失敗時 app.py 只記警告、不中止，欄位可能不存在
+    missing = [c for c in ('SMA_200', 'SMA_50', 'SMA_200_Slope') if c not in btc.columns]
+    if missing:
+        st.warning(f"⚠️ 均線指標沒算出來（缺 {'、'.join(missing)}），無法驗證。")
+        return
+
     val_df = btc.copy()
     sma200_valid = val_df['SMA_200'].notna()
     sma50_valid  = val_df['SMA_50'].notna()
@@ -78,7 +84,11 @@ def render(btc, ahr_threshold=None):
     v3.metric("踏空天數", f"{c_miss} 天", delta_color="inverse")
     v4.metric("整體準確度", f"{acc_total:.1f}%")
 
-    val_df['AHR_Signal'] = val_df['AHR999'] < _ahr_threshold
+    if 'AHR999' in val_df.columns:
+        val_df['AHR_Signal'] = val_df['AHR999'] < _ahr_threshold
+    else:
+        val_df['AHR_Signal'] = False
+        st.caption("⚠️ AHR999 沒算出來，圖上不標抄底區。")
 
     fig_m = go.Figure()
     fig_m.add_trace(go.Scatter(

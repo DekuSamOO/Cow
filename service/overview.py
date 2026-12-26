@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Optional
 
 from service.mock import (
-    get_mock_funding_rate,
     get_mock_tvl,
     calculate_fear_greed_proxy,
 )
@@ -23,7 +22,7 @@ from service.mock import (
 class OverviewMetrics:
     price: float
     price_source: str
-    funding_rate: float
+    funding_rate: Optional[float]   # None = 三家交易所都抓不到；不可用模擬值代替（會進計分與進場判斷）
     funding_source: str
     tvl: float
     tvl_source: str
@@ -31,12 +30,12 @@ class OverviewMetrics:
     fng_state: str
     fng_source: str
     stablecoin_mcap: Optional[float]
-    funding_is_real: bool = True   # False = 即時抓取失敗、目前為模擬值
+    funding_is_real: bool = True   # False = 即時抓取失敗，funding_rate 為 None
     tvl_is_real: bool = True
 
 
 def resolve_overview_metrics(rt, *, fallback_price: float, rsi14: float, sma50: float) -> OverviewMetrics:
-    """將 RealtimeData 解析為速覽所需指標，缺值時降級至 mock / proxy。
+    """將 RealtimeData 解析為速覽所需指標，缺值時降級至 mock / proxy；資金費率例外，缺值就是 None。
 
     rt：RealtimeData（duck-typed，避免循環 import）
     fallback_price：歷史收盤，作為即時價格缺漏時的備援
@@ -46,8 +45,8 @@ def resolve_overview_metrics(rt, *, fallback_price: float, rsi14: float, sma50: 
     price_source = rt.price_source or "歷史收盤"
 
     funding_is_real = rt.funding_rate is not None
-    funding_rate = rt.funding_rate if funding_is_real else get_mock_funding_rate()
-    funding_source = rt.funding_rate_source or "模擬值"
+    funding_rate = rt.funding_rate
+    funding_source = rt.funding_rate_source or "無資料"
 
     tvl_is_real = rt.tvl is not None
     tvl = rt.tvl if tvl_is_real else get_mock_tvl(price)

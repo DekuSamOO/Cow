@@ -106,7 +106,7 @@ def deflated_sharpe_ratio(returns: Sequence[float],
     n_trials       為挑出此策略而嘗試過的參數組數（UI 滑桿掃過幾組就填幾）
     var_sr_pp      各嘗試 per-period Sharpe 的變異數；None 時以「該 Sharpe 估計量本身的
                    抽樣變異」作代理（嘗試彼此相似時的常用簡化，已於回傳註明）。
-    annualization  年化因子（日線 252，與 swing/walkforward 對齊）；僅供顯示換算。
+    annualization  年化因子，僅供顯示換算。預設 252 是股票日線；BTC 日線（swing/walkforward）要傳 365。
 
     回傳 dict：sr_annual / sr_star_annual / psr / dsr / n_trials / var_sr_pp_used
       - dsr：真實 Sharpe 高於「N 次嘗試運氣可達的期望最大 Sharpe」之機率。

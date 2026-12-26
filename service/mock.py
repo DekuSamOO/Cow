@@ -8,12 +8,6 @@ import numpy as np
 from datetime import datetime
 
 
-def get_mock_funding_rate():
-    base = 0.0001
-    noise = random.uniform(-0.00005, 0.0005)
-    return (base + noise) * 100
-
-
 def get_mock_onchain_data():
     return {
         "SOPR": 1.0 + random.uniform(-0.05, 0.1),

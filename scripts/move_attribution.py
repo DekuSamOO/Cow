@@ -247,6 +247,8 @@ def fetch_news(t0, t1):
                 pub = parsedate_to_datetime(it.findtext("pubDate") or "")
             except Exception:
                 continue
+            if pub.tzinfo is None:   # 「-0000」會解析成沒有時區；RFC 5322 定義它就是 UTC
+                pub = pub.replace(tzinfo=timezone.utc)
             if t0 <= pub <= t1 and any(k in title.lower() for k in NEWS_KEYWORDS):
                 hits.append((pub, name, title))
     return (sorted(hits) if ok else None)

@@ -804,13 +804,14 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
     etf_flow = proxies['etf_flow']
     # 門檻收回 core 單一來源（原硬編 0.03 與 FUNDING_ANN_YELLOW 換算值漂移）；
     # 0.01%/8h 是幣安利率基準＝真中性，貼基準與明顯溢價要分得出來。
-    fr_state = ('🔥 多頭過熱' if funding_rate > FUNDING_HOT_8H
+    fr_state = ('⚪ 無資料' if funding_rate is None
+                else '🔥 多頭過熱' if funding_rate > FUNDING_HOT_8H
                 else '🟡 溢價偏多' if funding_rate > FUNDING_BASELINE_8H
                 else '🟢 情緒中性' if funding_rate >= 0 else '❄️ 空頭主導')
     ahr_state = '🟢 抄底區間' if ahr_val < 0.45 else '🟡 合理區間' if ahr_val < 1.2 else '🔴 高估區間'
     mvrv_state = '🔥 過熱頂部' if mvrv_z > 3.0 else '🟢 價值低估' if mvrv_z < 0 else '中性區域'
     _tvl_source = getattr(realtime_data, 'tvl_source', None) or 'DeFiLlama'
-    _fr_source = getattr(realtime_data, 'funding_rate_source', None) or '模擬值'
+    _fr_source = getattr(realtime_data, 'funding_rate_source', None) or '即時 API 連線失敗'
     l2_cols = st.columns(5)
     _tvl_display = f'${tvl_val / 1e9:.2f}B' if tvl_val > 1e9 else f'${tvl_val:.2f}B'
     _tvl_delta = '↑ 持續增長' if tvl_val > 0 else '↓ 資金流出'
@@ -820,7 +821,7 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
         ('MVRV Z-Score', f'{mvrv_z:.2f}', mvrv_state, '本地計算 (Price-SMA200)/σ200'),
         ('BTC 生態 TVL', _tvl_display, _tvl_delta, _tvl_source),
         ('ETF 淨流量(24h)', f'{etf_flow:+.1f}M', _etf_delta, '模擬估算 (價格變化 Proxy)'),
-        ('資金費率', f'{funding_rate:.4f}%', fr_state, _fr_source),
+        ('資金費率', '—' if funding_rate is None else f'{funding_rate:.4f}%', fr_state, _fr_source),
     ]
     for col, (title, val, delta, src) in zip(l2_cols, l2_data):
         col.markdown(f"""

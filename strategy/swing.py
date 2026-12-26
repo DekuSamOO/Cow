@@ -221,7 +221,8 @@ def run_swing_strategy_backtest(
         eq_series  = pd.Series(equity_daily)
         daily_rets = eq_series.pct_change().dropna()
         if len(daily_rets) > 1 and daily_rets.std() > 0:
-            stats['sharpe'] = float(daily_rets.mean() / daily_rets.std() * math.sqrt(252))
+            # BTC 全年 365 天都有日線，年化用 √365（同 walkforward_backtest）
+            stats['sharpe'] = float(daily_rets.mean() / daily_rets.std() * math.sqrt(365))
 
     return trades_df, final_equity, roi, trade_count, mdd, stats
 
@@ -414,8 +415,9 @@ def run_multitf_backtest(
     stats = {'win_rate': 0.0, 'sharpe': 0.0, 'avg_profit': 0.0, 'avg_loss': 0.0}
     trade_count = 0
 
-    if not trades_df.empty and 'PnL%' in trades_df.columns:
+    if not trades_df.empty:   # 只有一筆未平倉時沒有 PnL% 欄，筆數仍要算
         trade_count = int((trades_df['Type'] == 'Buy').sum())
+    if not trades_df.empty and 'PnL%' in trades_df.columns:
         sell_trades = trades_df[trades_df['Type'] == 'Sell'].dropna(subset=['PnL%'])
         if not sell_trades.empty:
             pnl_arr = sell_trades['PnL%'].values

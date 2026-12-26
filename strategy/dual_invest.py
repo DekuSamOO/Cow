@@ -170,6 +170,8 @@ def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
     price: 現價；給了就用它算行權價下限、距離與 APY（live 顧問用），
            不給＝日線最後收盤（回測／校準用，行為不變）。ATR、布林、R/S 仍取自日線。
 
+    Distance：現價要漲（賣高）或跌（買低）百分之幾才碰到行權價，兩邊分母都是現價、都是正值。
+
     資金權重 激進30%/中性30%/保守40%：2026-06-17 已回測（tests/dual_invest_ladder_calib.py）並
     經使用者拍板**維持**。實證權利金懸崖——僅激進檔賺真權利金（SELL_HIGH~25.6%/BUY_LOW~10.4%），
     中性/保守貼 APY 地板~5%（太價外）。偏保守權重＝把雙幣當「紀律性買低賣高」工具而非收益工具，
@@ -209,11 +211,11 @@ def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
         s3 = min(base - atr * 3.5 * vol_factor, s2 * 0.99)
         targets = [
             {"Type": "激進", "Strike": s1, "Weight": "30%",
-             "Distance": (close / s1 - 1) * 100, "APY(年化)": _apy_str(s1)},
+             "Distance": (1 - s1 / close) * 100, "APY(年化)": _apy_str(s1)},
             {"Type": "中性", "Strike": s2, "Weight": "30%",
-             "Distance": (close / s2 - 1) * 100, "APY(年化)": _apy_str(s2)},
+             "Distance": (1 - s2 / close) * 100, "APY(年化)": _apy_str(s2)},
             {"Type": "保守", "Strike": s3, "Weight": "40%",
-             "Distance": (close / s3 - 1) * 100, "APY(年化)": _apy_str(s3)},
+             "Distance": (1 - s3 / close) * 100, "APY(年化)": _apy_str(s3)},
         ]
 
     return targets
