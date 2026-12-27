@@ -18,6 +18,8 @@ scripts/price_alert.py
 價格彈回防守線與重新武裝價之間時照樣計時（2026-12-27；之前會整段停擺、24 小時收尾也不推）。
 """
 
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -74,7 +76,10 @@ def _load_state() -> dict:
     if os.path.exists(STATE_FILE):
         try:
             with open(STATE_FILE) as f:
-                return json.load(f)
+                state = json.load(f)
+            if state.get("defense_tiers_notified"):      # 2026-12-27 前的狀態檔存的是價格 → 換成代號
+                state["defense_tiers_notified"] = sorted(_notified_ids(state["defense_tiers_notified"]))
+            return state
         except Exception:
             pass
     return {"last_defense_date": None}  # armed_defense 缺鍵時由呼叫端 .get(..., True) 視為已武裝
@@ -105,16 +110,29 @@ def _due_reminder_idx(elapsed_h: float, sent_idx: int) -> int:
     return idx
 
 
-def _hit_tier_triggers(price: float, ladder) -> list:
-    """回傳現價已觸及（price <= 觸發價）的各階觸發價（純函數供測試）。"""
-    return [float(row[0]) for row in ladder if price <= float(row[0])]
+def _tier_id(trigger) -> str:
+    """觸發價的代號。狀態檔是公開 artifact，不可存價格；價格只有幾萬種可能、一般雜湊一試就破，
+    所以用 LINE 金鑰做 HMAC（Actions 上沒有金鑰就推不出去，也就不會記成已通知）。
+    不存「第幾階」：事件中重算階梯時，新觸發價要再推。換金鑰頂多多推一次。"""
+    key = os.getenv("DEFENSE_LINE_CHANNEL_ACCESS_TOKEN") or os.getenv("LINE_CHANNEL_ACCESS_TOKEN") or ""
+    return hmac.new(key.encode(), f"{float(trigger):.2f}".encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def _notified_ids(notified) -> set:
+    """已通知清單 → 代號集合（舊狀態檔裡的價格順便換成代號）。"""
+    return {t if isinstance(t, str) else _tier_id(t) for t in (notified or [])}
+
+
+def _hit_tier_ids(price: float, ladder) -> list:
+    """回傳現價已觸及（price <= 觸發價）的各階代號（純函數供測試）。"""
+    return sorted(_tier_id(row[0]) for row in ladder if price <= float(row[0]))
 
 
 def _new_tier_hits(price: float, ladder, notified) -> list:
     """回傳「已觸及但本事件尚未通知」的 (階序 1-based, 該列) 清單（純函數供測試）。"""
-    done = {float(t) for t in (notified or [])}
+    done = _notified_ids(notified)
     return [(i, row) for i, row in enumerate(ladder, 1)
-            if price <= float(row[0]) and float(row[0]) not in done]
+            if price <= float(row[0]) and _tier_id(row[0]) not in done]
 
 
 def _maybe_push_tiers(price: float, state: dict) -> None:
@@ -126,8 +144,7 @@ def _maybe_push_tiers(price: float, state: dict) -> None:
     print(f"🪜 防守階梯到價：BTC ${price:,.0f} 觸及 {labels}，推播該階動作")
     if notify_defense_tier(price, hits):
         state["defense_tiers_notified"] = sorted(
-            set(state.get("defense_tiers_notified") or []) | {float(r[0]) for _, r in hits},
-            reverse=True)
+            _notified_ids(state.get("defense_tiers_notified")) | {_tier_id(r[0]) for _, r in hits})
     else:
         _record_send_failure("防守階梯到價")
 
@@ -234,7 +251,8 @@ def _fuse2_line_live() -> str:
 
 
 def main() -> None:
-    # repo 是 public，Actions log 任何人可看：防守價、重新武裝價、階梯觸發價一律不 print（守門 tests/test_public_log_masking.py）
+    # repo 是 public，Actions log 與狀態檔 artifact 任何人可看：防守價、重新武裝價、階梯觸發價一律不 print、不存進 state
+    # （守門 tests/test_public_log_masking.py）
     price = fetch_btc_price()
     if price is None:
         # 這一場等於沒有盯盤，不可綠燈帶過：寫標記檔讓 workflow 在上傳狀態「之後」判失敗並發告警
@@ -276,7 +294,7 @@ def main() -> None:
                 state["defense_reminder_idx"] = 0
                 state["defense_window_closed"] = False
                 # 首響推移表已標出當下觸及的階，視為已通知，避免同一場再推一次
-                state["defense_tiers_notified"] = _hit_tier_triggers(price, DEFENSE_LADDER)
+                state["defense_tiers_notified"] = _hit_tier_ids(price, DEFENSE_LADDER)
             else:
                 _record_send_failure("防守首響")
         elif window_open:

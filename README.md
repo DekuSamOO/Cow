@@ -522,6 +522,11 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 
 ## 版本紀錄
 
+### v3.89 (2026-12-27)
+
+- **fix(privacy)**: 價格警報的狀態檔 `alert_state.json`（公開 artifact，保留 90 天）不再存防守階梯的觸發價，改存用 LINE 金鑰算出的代號。通知行為不變（每階每事件一次、事件中重算階梯會再推）；舊狀態檔讀到時自動換成代號
+- **test**: `tests/test_public_log_masking.py` 加查狀態檔
+
 ### v3.88 (2026-12-27)
 
 - **fix(privacy)**: 價格警報的執行紀錄不再印出防守價、重新武裝價與階梯觸發價（公開 repo 的 Actions log 任何人可看）。只改 log 文字，判定、推播內容與狀態都沒動
