@@ -1443,7 +1443,7 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     D3_GRID_LIQ_PRICE 為 None（沒有活躍網格）時整段略過——這是多數時候的常態，
     只有 D3 觸發、使用者實際開了網格之後才會有值。只觸發一次
     （比照 SOP「只注一次」），狀態存 escape_alert_state.json 的 d3_grid_buffer_triggered，
-    去重 key 含 liq 值本身，換了新一輪網格（新 liq 值）會重新武裝。
+    去重 key 含 liq 值的代號（core/secret_id.py），換了新一輪網格（新 liq 值）會重新武裝。
     """
     import config as _config
 
@@ -1461,17 +1461,22 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
         return
     _clear_data_gap_flag("d3_grid", dry_run=dry_run)
 
+    from core.secret_id import secret_id
+
+    def note(msg):      # Actions 的執行紀錄是公開的：強平價、門檻與觸發與否只在本機印
+        print("OK 熊市結束網格緩衝：已檢查，結果不印在公開紀錄。" if os.getenv("GITHUB_ACTIONS") else msg)
+
     liq = float(liq)
     threshold = liq * _config.D3_GRID_BUFFER_MULT
-    key = f"d3_grid_buffer_triggered@{liq}"
+    key = f"d3_grid_buffer_triggered@{secret_id(liq)}"      # 狀態檔是公開 artifact，存代號不存強平價
     state = _load_escape_state()
     if state.get(key):
-        print(f"OK 熊市結束網格緩衝：本輪（強平價 ${liq:,.0f}）已推播過，不重複。")
+        note(f"OK 熊市結束網格緩衝：本輪（強平價 ${liq:,.0f}）已推播過，不重複。")
         return
 
     if price > threshold:
-        print(f"OK 熊市結束網格緩衝未觸發：現價 ${price:,.0f} > 門檻 ${threshold:,.0f}"
-              f"（強平價 ${liq:,.0f} x {_config.D3_GRID_BUFFER_MULT}）。")
+        note(f"OK 熊市結束網格緩衝未觸發：現價 ${price:,.0f} > 門檻 ${threshold:,.0f}"
+             f"（強平價 ${liq:,.0f} x {_config.D3_GRID_BUFFER_MULT}）。")
         return
 
     lines = [
@@ -1501,7 +1506,7 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     state[key] = True
     state[f"{key}_date"] = str(date.today())
     _save_escape_state(state)
-    print("! 熊市結束網格緩衝已推播。")
+    note("! 熊市結束網格緩衝已推播。")
 
 
 def maybe_send_hedge_batch_alert(data: dict, dry_run: bool = False) -> None:

@@ -165,6 +165,8 @@ def pa(tmp_path, monkeypatch):
     m = _load_price_alert()
     m.STATE_FILE = str(tmp_path / "alert_state.json")
     m.SEND_FAILURE_MARKER = str(tmp_path / "line_send_failures.txt")
+    m.PUBLIC_LOG = str(tmp_path / "public.log")
+    m.real_fetch, m.real_window_low = m.fetch_btc_price, m.fetch_window_low
     m.ALERT_PRICE_LOW, m.ALERT_PRICE_REARM_GAP = LOW, GAP
     m.DEFENSE_LADDER, m.PREREG_PESSIMISTIC_FLOOR = LADDER, 55_555.0
     m._fuse2_line_live = lambda: ""

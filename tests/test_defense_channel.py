@@ -90,6 +90,7 @@ def patched(pa, tmp_path, monkeypatch):
     sent = {"full": [], "reminder": [], "close": []}
     monkeypatch.setattr(pa, "_SEND_FAILURES", [])
     monkeypatch.setattr(pa, "SEND_FAILURE_MARKER", str(tmp_path / "line_send_failures.txt"))
+    monkeypatch.setattr(pa, "PUBLIC_LOG", str(tmp_path / "public.log"))
     # 回傳形狀同 facade.notify_defense_line；首響以 'line' 判定送達（2026-11-20 起會看回傳值）
     monkeypatch.setattr(pa, "notify_defense_line",
                         lambda p, **kw: sent["full"].append(p) or {"line": True})
@@ -295,7 +296,8 @@ def test_send_failure_marker_only_on_actions(patched, monkeypatch, tmp_path):
     assert not marker.exists(), "本機跑不該在 repo 留標記檔"
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     _run_at(pa, monkeypatch, pa.ALERT_PRICE_LOW - 100, clock, t0 + timedelta(hours=1))
-    assert marker.exists() and "防守首響" in marker.read_text(encoding="utf-8")
+    # 標記檔會印在公開紀錄：只說有推播失敗，不說是哪一則（2026-12-27 起）
+    assert marker.exists() and marker.read_text(encoding="utf-8") == "推播失敗（細節在加密紀錄）\n"
 
 
 def test_no_marker_when_all_sent(patched, monkeypatch, tmp_path):

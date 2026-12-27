@@ -51,6 +51,7 @@ jobs:
       - name: Restore alert state from latest artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}   # 狀態檔的解密金鑰
         # 2026-11-20（同 daily，余力 D 紅隊 D2 No.2）：查清單失敗或下載失敗＝還原失敗，
         # 設 STATE_RESTORE_FAILED=1 → 下方 Upload 跳過（空 state 不可蓋掉好的 artifact）、最後判 job 失敗。
         # 本場防守仍以空 state（armed）照跑：寧可重推首響，也不漏推。
@@ -67,7 +68,19 @@ jobs:
           if [ -n "$ART_ID" ] && [ "$ART_ID" != "null" ]; then
             if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ART_ID/zip" > state.zip \
                && unzip -o -q state.zip && rm -f state.zip; then
-              echo "restored state from artifact $ART_ID (created_at $ART_AT)"
+              # 回傳 3＝解不開（換過 LINE 金鑰）→ 從空狀態開始、照常上傳新狀態，最後判失敗提醒一次
+              # （不可當成還原失敗：那會跳過上傳，之後每一場都解不開）
+              # 其他非 0＝解密程式自己壞了 → 還原失敗，不上傳、保住上一份（不可當成換金鑰：事件會被忘掉）
+              rc=0
+              python scripts/price_alert_ci.py open || rc=$?
+              if [ "$rc" = "0" ]; then
+                echo "restored state from artifact $ART_ID (created_at $ART_AT)"
+              elif [ "$rc" = "3" ]; then
+                echo "STATE_KEY_CHANGED=1" >> "$GITHUB_ENV"
+              else
+                echo "解密程式失敗（$rc）→ 視為還原失敗"
+                echo "STATE_RESTORE_FAILED=1" >> "$GITHUB_ENV"
+              fi
             else
               rm -f state.zip
               echo "artifact $ART_ID 下載失敗 → 視為還原失敗（不是第一次跑）"
@@ -88,8 +101,9 @@ jobs:
           IS_STREAMLIT_CLOUD: "true"
           PYTHONPATH: ${{ github.workspace }}
           DEFENSE_CONFIG_JSON: ${{ secrets.DEFENSE_CONFIG_JSON }}
+        # 公開紀錄只留現價；其餘輸出收進 alert_private.log，下一步加密。每場固定 4 分鐘（步驟耗時是公開的）
         run: |
-          python scripts/price_alert.py
+          python scripts/price_alert_ci.py run
 
       # 防守三處同步哨兵：手動 dispatch 帶 verify_config=true 時，把 secret 側
       # config 指紋推 LINE（公開 repo 的 log 不落指紋——取值空間有限有窮舉風險）
@@ -104,6 +118,14 @@ jobs:
         run: |
           python scripts/defense_config_check.py --push
 
+      # artifact 是公開的：狀態檔看得出哪一場觸發，對照行情就推得出防守價範圍 → 加密後才上傳
+      - name: Encrypt alert state
+        if: always() && env.STATE_RESTORE_FAILED != '1'
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+        run: |
+          python scripts/price_alert_ci.py seal
+
       # 無論是否觸發警報，都上傳最新狀態（保留 90 天，見下方 retention-days）
       - name: Upload alert state
         # 還原失敗那場是空 state，不可上傳（否則成為最新 artifact，下一場以空狀態接續）
@@ -112,7 +134,9 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: alert-state
-          path: alert_state.json
+          path: |
+            alert_state.json.enc
+            alert_private.log.enc
           # 2026-08-25：原為 2 天。狀態靠「從最近一個成功 run 下載 artifact」鏈接，
           # 連續 2 天沒有成功 run，artifact 就過期 → d3_confirmed / hedge_batch_* 這種
           # 「只推一次」的旗標會被清空並重複推播。拉到 90 天讓這件事實務上不可能發生
@@ -128,6 +152,10 @@ jobs:
           rc=0
           if [ "$STATE_RESTORE_FAILED" = "1" ]; then
             echo "本場 state 還原失敗（已跳過上傳）"
+            rc=1
+          fi
+          if [ "$STATE_KEY_CHANGED" = "1" ]; then
+            echo "上一場的狀態檔解不開（LINE 金鑰換過？），本場從空狀態開始"
             rc=1
           fi
           if [ -f line_send_failures.txt ]; then

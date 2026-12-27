@@ -18,12 +18,12 @@ scripts/price_alert.py
 價格彈回防守線與重新武裝價之間時照樣計時（2026-12-27；之前會整段停擺、24 小時收尾也不推）。
 """
 
-import hashlib
-import hmac
 import json
 import os
 import sys
+import threading
 from core.http_client import safe_get
+from core.secret_id import secret_id as _tier_id   # 觸發價的代號；不存「第幾階」：事件中重算階梯時，新觸發價要再推
 import urllib3
 from datetime import datetime, timezone
 
@@ -56,6 +56,20 @@ SEND_FAILURE_MARKER = os.path.join(_REPO_ROOT, "line_send_failures.txt")
 _WINDOW_LABEL = "決策窗"
 
 
+# Actions 的執行紀錄是公開的：scripts/price_alert_ci.py 把本腳本的輸出全部收進加密檔，只有經 _public() 的行才會公開。
+# 能公開的只有現價與抓現價的錯誤；哪一場觸發、推了什麼、哪則推播失敗都不行。
+# 取樣區間的起點、最低價、抓取失敗訊息（含網址參數）也不行：抓取失敗後，下一場的起點會因是否在防守事件中而不同。
+PUBLIC_LOG = os.path.join(_REPO_ROOT, "alert_public.log")
+_PRICE_LABEL = "現價來源全部失敗"
+
+
+def _public(msg: str) -> None:
+    print(msg)
+    if os.getenv("GITHUB_ACTIONS"):
+        with open(PUBLIC_LOG, "a", encoding="utf-8") as f:
+            f.write(msg + "\n")
+
+
 def _record_send_failure(label: str) -> None:
     print(f"❌ {label} 推送失敗：state 不前進，下次執行重送")
     _SEND_FAILURES.append(label)
@@ -69,7 +83,8 @@ def _write_send_failure_marker() -> None:
     if not os.getenv("GITHUB_ACTIONS"):
         return
     with open(SEND_FAILURE_MARKER, "w", encoding="utf-8") as f:
-        f.write("\n".join(_SEND_FAILURES) + "\n")
+        # workflow 會把這個檔印在公開紀錄：是哪一則推播失敗不寫（寫了等於公開這場有觸發什麼）
+        f.write("\n".join(sorted({x if x.startswith(_PRICE_LABEL) else "推播失敗（細節在加密紀錄）" for x in _SEND_FAILURES})) + "\n")
 
 
 def _load_state() -> dict:
@@ -110,14 +125,6 @@ def _due_reminder_idx(elapsed_h: float, sent_idx: int) -> int:
     return idx
 
 
-def _tier_id(trigger) -> str:
-    """觸發價的代號。狀態檔是公開 artifact，不可存價格；價格只有幾萬種可能、一般雜湊一試就破，
-    所以用 LINE 金鑰做 HMAC（Actions 上沒有金鑰就推不出去，也就不會記成已通知）。
-    不存「第幾階」：事件中重算階梯時，新觸發價要再推。換金鑰頂多多推一次。"""
-    key = os.getenv("DEFENSE_LINE_CHANNEL_ACCESS_TOKEN") or os.getenv("LINE_CHANNEL_ACCESS_TOKEN") or ""
-    return hmac.new(key.encode(), f"{float(trigger):.2f}".encode(), hashlib.sha256).hexdigest()[:16]
-
-
 def _notified_ids(notified) -> set:
     """已通知清單 → 代號集合（舊狀態檔裡的價格順便換成代號）。"""
     return {t if isinstance(t, str) else _tier_id(t) for t in (notified or [])}
@@ -125,7 +132,7 @@ def _notified_ids(notified) -> set:
 
 def _hit_tier_ids(price: float, ladder) -> list:
     """回傳現價已觸及（price <= 觸發價）的各階代號（純函數供測試）。"""
-    return sorted(_tier_id(row[0]) for row in ladder if price <= float(row[0]))
+    return sorted({_tier_id(row[0]) for row in ladder if price <= float(row[0])})
 
 
 def _new_tier_hits(price: float, ladder, notified) -> list:
@@ -191,10 +198,10 @@ def fetch_btc_price() -> float | None:
             price = float(pick(resp.json()))
             if not 0 < price < float("inf"):      # 0、負數、NaN 都不是價格，不可拿去判防守線
                 raise ValueError(f"價格不合理：{price}")
-            print(f"✅ BTC 現價（{name}）: ${price:,.0f}")
+            _public(f"✅ BTC 現價（{name}）: ${price:,.0f}")
             return price
         except Exception as e:  # noqa: BLE001
-            print(f"❌ {name} 取得 BTC 現價失敗: {e}")
+            _public(f"❌ {name} 取得 BTC 現價失敗: {e}")
     return None
 
 
@@ -236,30 +243,48 @@ def fetch_window_low(start: datetime, end: datetime) -> float | None:
         return None
 
 
+# 日報同一套取數在雲端近 100 場中位數 92 秒、最久 129 秒（2026-12-27 查）。
+# 加上推播，要在 price_alert_ci.SLOT_SEC 之內結束，否則步驟耗時會露出「這場是首響」
+FUSE2_TIMEOUT_SEC = 150
+
+
 def _fuse2_line_live() -> str:
     """防守事件當下算一次 PREREG 保險絲②（2026-12-01 使用者拍板 3A）。
 
-    price_alert 與日報的 state 各自獨立，所以不讀日報結果、當場取數；任何失敗都回「無法判定」，
+    price_alert 與日報的 state 各自獨立，所以不讀日報結果、當場取數；任何失敗或逾時都回「無法判定」，
     絕不擋防守推播（防守警報寧可少一行也不可丟失）。"""
+    box = {}
+
+    def work():
+        try:
+            from core.bottom_floors import fuse2_text
+            from scripts.daily_line_notify import get_decision_data
+            be = (get_decision_data() or {}).get("bottom_eval") or {}
+            box["text"] = fuse2_text(be.get("prereg_fuse2"))
+        except Exception as e:  # noqa: BLE001
+            box["error"] = e
+
     try:
-        from core.bottom_floors import fuse2_text
-        from scripts.daily_line_notify import get_decision_data
-        be = (get_decision_data() or {}).get("bottom_eval") or {}
-        return fuse2_text(be.get("prereg_fuse2"))
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(FUSE2_TIMEOUT_SEC)
+        if "text" in box:
+            return box["text"]
+        raise box.get("error") or TimeoutError()
     except Exception as e:  # noqa: BLE001
         return f"PREREG 保險絲②：無法判定（取數失敗 {type(e).__name__}）→ 🟠 視同亮：防守一律不注資"
 
 
 def main() -> None:
-    # repo 是 public，Actions log 與狀態檔 artifact 任何人可看：防守價、重新武裝價、階梯觸發價一律不 print、不存進 state
-    # （守門 tests/test_public_log_masking.py）
+    # repo 是 public，Actions log 與 artifact 任何人可看：防守價、重新武裝價、階梯觸發價一律不 print、不存進 state；
+    # 在 Actions 上，除了 _public() 的行，其餘輸出與狀態檔都加密（守門 tests/test_public_log_masking.py、test_price_alert_ci.py）
     price = fetch_btc_price()
     if price is None:
         # 這一場等於沒有盯盤，不可綠燈帶過：寫標記檔讓 workflow 在上傳狀態「之後」判失敗並發告警
         # （直接 exit 1 會跳過上傳）。狀態不動，下一場從上次取樣時間補查。
         names = "／".join(n for n, _, _ in _PRICE_SOURCES)
-        print(f"::error title=price_alert::現價來源全部失敗（{names}），本場沒有檢查防守線")
-        _SEND_FAILURES.append(f"現價來源全部失敗（{names}），本場沒有檢查防守線")
+        _public(f"::error title=price_alert::{_PRICE_LABEL}（{names}），本場沒有檢查防守線")
+        _SEND_FAILURES.append(f"{_PRICE_LABEL}（{names}），本場沒有檢查防守線")
         _write_send_failure_marker()
         sys.exit(0)
 
@@ -269,7 +294,7 @@ def main() -> None:
     check_end = _now()
     window_start = _window_start(state, check_end)
     window_low = fetch_window_low(window_start, check_end)
-    if window_low is not None:   # 每場都印，Actions log 才看得出區間最低價有沒有真的抓到
+    if window_low is not None:   # 每場都印，加密紀錄才看得出區間最低價有沒有真的抓到
         print(f"取樣區間 {window_start:%m-%d %H:%M}～{check_end:%H:%M} UTC 最低 ${window_low:,.0f}")
     if window_low is not None and window_low < price:
         print(f"📉 取樣區間最低 ${window_low:,.0f}（現價 ${price:,.0f}），判定改用區間最低")
@@ -338,5 +363,12 @@ def main() -> None:
     _write_send_failure_marker()
 
 
-if __name__ == "__main__":
+def _run_and_exit() -> None:
     main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)      # 取數逾時的執行緒可能還卡著，不等它（狀態與標記檔在 main() 裡已寫完）
+
+
+if __name__ == "__main__":
+    _run_and_exit()

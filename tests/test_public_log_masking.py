@@ -73,6 +73,7 @@ def test_state_file_has_no_defense_numbers(pa, token):  # noqa: F811
     for price, hours in ((LOW - 100, 0), (88_000.0, 1.2), (87_000.0, 2.2), (77_000.0, 3.2), (76_000.0, 27)):
         st = pa.run(price, hours)
         assert not _numbers(st) & SECRET, st
+        assert not _leaked(json.dumps({k: v for k, v in st.items() if k != "defense_tiers_notified"})), st      # 夾在文字裡的也抓
     assert len(st["defense_tiers_notified"]) == 2
     assert [v for k, v in pa.sent if k == "tier"] == [[1], [2]]
 
@@ -92,6 +93,27 @@ def test_tier_ids_cannot_be_enumerated_without_the_token(pa, token):  # noqa: F8
         for s in (f"{x}", f"{x:.0f}", f"{x:.2f}"):
             for h in (hashlib.sha256(s.encode()).hexdigest(), hmac.new(b"", s.encode(), "sha256").hexdigest()):
                 assert not any(h.startswith(i) or i in h for i in ids)
+
+
+def test_defense_channel_token_is_preferred_and_enough(pa, monkeypatch):  # noqa: F811
+    """只有防守專用金鑰也要能用；兩把都有時用防守那把（日常那把換掉不影響）。"""
+    monkeypatch.setenv("DEFENSE_LINE_CHANNEL_ACCESS_TOKEN", "fake-defense-token")
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "")
+    a = pa._tier_id(88_888.0)
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "fake-token-for-test")
+    assert pa._tier_id(88_888.0) == a != pa._tier_id(77_777.0)
+
+
+def test_no_token_never_stores_a_guessable_id(pa, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("DEFENSE_LINE_CHANNEL_ACCESS_TOKEN", "")
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "")
+    assert pa._tier_id(88_888.0) != hmac.new(b"", b"88888.00", hashlib.sha256).hexdigest()[:16]
+    assert pa._tier_id(88_888.0) == pa._tier_id(88_888.0)            # 同一場內仍要一致
+
+
+def test_same_price_tiers_are_stored_once(pa, token):  # noqa: F811
+    pa.DEFENSE_LADDER = (LADDER[0], LADDER[0], LADDER[1])
+    assert len(pa.run(88_000.0, 0)["defense_tiers_notified"]) == 1
 
 
 def test_ladder_changed_during_event_is_pushed_again(pa, token):  # noqa: F811
