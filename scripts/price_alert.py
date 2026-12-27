@@ -122,7 +122,7 @@ def _maybe_push_tiers(price: float, state: dict) -> None:
     hits = _new_tier_hits(price, DEFENSE_LADDER, state.get("defense_tiers_notified"))
     if not hits:
         return
-    labels = "、".join(f"第{i}階 ${float(r[0]):,.0f}" for i, r in hits)
+    labels = "、".join(f"第{i}階" for i, _ in hits)       # 公開 log 不印防守數字（見 main 開頭）
     print(f"🪜 防守階梯到價：BTC ${price:,.0f} 觸及 {labels}，推播該階動作")
     if notify_defense_tier(price, hits):
         state["defense_tiers_notified"] = sorted(
@@ -234,6 +234,7 @@ def _fuse2_line_live() -> str:
 
 
 def main() -> None:
+    # repo 是 public，Actions log 任何人可看：防守價、重新武裝價、階梯觸發價一律不 print（守門 tests/test_public_log_masking.py）
     price = fetch_btc_price()
     if price is None:
         # 這一場等於沒有盯盤，不可綠燈帶過：寫標記檔讓 workflow 在上傳狀態「之後」判失敗並發告警
@@ -265,7 +266,7 @@ def main() -> None:
     window_open = bool(not armed and state.get("defense_event_start") and not state.get("defense_window_closed"))
     if price <= ALERT_PRICE_LOW:
         if armed:
-            print(f"🛡️  防守事件：BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，發送防守警報（三連響）")
+            print(f"🛡️  防守事件：BTC ${price:,.0f} 跌到防守線，發送防守警報（三連響）")
             # 以 LINE 為準：只有 Telegram 送到也算失敗——維持武裝、下一小時整組重送
             # （重複一則 Telegram 的代價遠小於全量防守訊息遺失）
             if (notify_defense_line(price, fuse_line=_fuse2_line_live()) or {}).get("line"):
@@ -281,8 +282,8 @@ def main() -> None:
         elif window_open:
             _tick_decision_window(price, state)
         else:
-            reason = f"事件已收尾（回升至 ${rearm_price:,.0f} 才重新武裝）"
-            print(f"ℹ️  BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，{reason}，略過。")
+            reason = "事件已收尾（回升到重新武裝價才重新武裝）"
+            print(f"ℹ️  BTC ${price:,.0f} 在防守線或以下，{reason}，略過。")
         # 階梯到價：只在事件進行中（已推過首響、尚未 rearm）判斷，與決策窗是否關閉無關
         if not state.get("armed_defense", True) and state.get("defense_event_start"):
             _maybe_push_tiers(price, state)
@@ -301,11 +302,11 @@ def main() -> None:
             state.pop("defense_window_closed", None)
             state.pop("defense_tiers_notified", None)
             state.pop("prereg_fuse_notified", None)
-            print(f"🔄 BTC ${price:,.0f} >= ${rearm_price:,.0f}，防守警報重新武裝。")
+            print(f"🔄 BTC ${price:,.0f} 回到重新武裝價，防守警報重新武裝。")
         elif window_open:   # 防守線與重新武裝價之間：事件還沒結束，提醒與收尾照時間走（階梯與保險絲不在線上判）
             _tick_decision_window(price, state)
         else:
-            print(f"✓ BTC ${price:,.0f} > ${ALERT_PRICE_LOW:,.0f}，未觸及防守門檻。")
+            print(f"✓ BTC ${price:,.0f}，未觸及防守門檻。")
 
     # 本場有「看價格」的推播失敗就不前進取樣起點：下一場重看同一段區間最低價，失敗的推播才重送得出來。
     # 決策窗的提醒與收尾不算：扣住的話，下一場又看到舊低點、不重新武裝，再跌破就沒有首響
