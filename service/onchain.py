@@ -55,7 +55,12 @@ def fetch_aux_history():
     # 補救：資金費率（非同步抓取）。過舊也要補：ccxt 那條路抓不到時會默默回 SQLite 舊快取，
     # 只看「空不空」的話快取一旦建立就永遠停在那天
     if _funding_is_stale(funding):
-        funding = _merge_funding(funding, _fetch_funding_rate_history())
+        fetched = _fetch_funding_rate_history()
+        cut = fetched.attrs.get("backup_after")      # 部分頁失敗時，這之後是備援來源：只補快取沒有的時點，不蓋掉 Binance 舊值
+        if cut is not None:
+            funding = _merge_funding(fetched[fetched.index > cut], funding)
+            fetched = fetched[fetched.index <= cut]
+        funding = _merge_funding(funding, fetched)
         # [C-17] ccxt 路徑目前所有環境皆無法使用（SSL 攔截 / Streamlit Cloud 451），
         # 持久化寫回 SQLite 快取，避免每次啟動都要重新對外抓取
         if funding is not None and not funding.empty:
@@ -83,6 +88,19 @@ def _funding_is_stale(df, now=None) -> bool:
         return True
     recent = df.index[df.index >= now - pd.Timedelta(days=_FUNDING_GAP_DAYS)]
     return bool((recent.to_series().diff() > pd.Timedelta(hours=24)).any())
+
+
+def latest_fresh_funding(df, now=None):
+    """最新一筆 8 小時資費（%）；沒有資料、是空值，或最新一筆已超過 _FUNDING_STALE_H 小時就回 None。
+    抓歷史時最後一頁失敗，表尾會是幾個月前的值，直接取 iloc[-1] 會把它當成現在的資費。"""
+    df = _clean(None if df is None else df.copy(), "funding")
+    if df.empty or 'fundingRate' not in df.columns:
+        return None
+    now = pd.Timestamp.now(tz="UTC").tz_localize(None) if now is None else now
+    if (now - df.index[-1]) > pd.Timedelta(hours=_FUNDING_STALE_H):
+        return None
+    v = df['fundingRate'].iloc[-1]
+    return float(v) if pd.notna(v) else None
 
 
 def _merge_funding(old, new) -> pd.DataFrame:
@@ -138,8 +156,11 @@ async def _fetch_binance_funding_page_async(client: httpx.AsyncClient, start_ts:
         )
         if resp.status_code == 200:
             return resp.json()
+        reason = f"HTTP {resp.status_code}"
     except Exception as e:
-        pass # 失敗交由外層 fallback 處理
+        reason = f"{type(e).__name__}: {e}"
+    # 這頁缺了要留紀錄；最新一段是否因此過期由 _fetch_funding_rate_async 判斷並走備援
+    logger.warning(f"[Binance] 資費單頁抓取失敗（起點 {pd.to_datetime(start_ts, unit='ms'):%Y-%m-%d}）：{reason}")
     return []
 
 async def _fetch_binance_funding_rate_async() -> pd.DataFrame:
@@ -250,13 +271,21 @@ async def _fetch_fallback_funding_rate_async() -> pd.DataFrame:
     return df
 
 async def _fetch_funding_rate_async() -> pd.DataFrame:
-    """資金費率主邏輯：優先 Binance，失敗則 fallback 到極速備援"""
+    """資金費率主邏輯：優先 Binance；整個失敗、或最新一筆太舊（最後一頁失敗）就走備援。
+    備援只有最近 100～200 筆，所以接在 Binance 歷史後面、不取代它；備援也失敗就原樣回傳，
+    「最新值能不能用」由 latest_fresh_funding 把關。"""
     df = await _fetch_binance_funding_rate_async()
-    if not df.empty:
+    if latest_fresh_funding(df) is not None:
         return df
-    
-    logger.warning("[Market] Binance 資金費率抓取失敗 (可能遇到 451 封鎖)，啟動備援機制...")
-    return await _fetch_fallback_funding_rate_async()
+
+    logger.warning("[Market] Binance 資金費率抓取失敗或最新一筆太舊 (可能遇到 451 封鎖)，啟動備援機制...")
+    fallback = await _fetch_fallback_funding_rate_async()
+    if df.empty or fallback.empty:
+        return df if fallback.empty else fallback
+    merged = _merge_funding(fallback, df)      # 同一時點以 Binance 為準
+    merged.index = merged.index.tz_localize("UTC")   # 與單一來源時相同，回傳帶 UTC 時區的索引
+    merged.attrs["backup_after"] = df.index[-1].round("s")
+    return merged
 
 def _fetch_funding_rate_history() -> pd.DataFrame:
     """

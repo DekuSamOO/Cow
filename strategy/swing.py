@@ -282,14 +282,15 @@ def run_multitf_backtest(
     if missing:
         raise ValueError(f"日線濾網缺欄位：{'、'.join(missing)}")
 
-    # 初始全部允許
+    # 初始全部允許；均線未滿天數時是 NaN，比較結果為 False＝不允許進場
+    # （不可 fillna(0)：價格一定大於 0，等於前 199 天濾網全開）
     daily_bull = pd.Series(True, index=daily_slice.index)
 
     if daily_use_sma200:
-        daily_bull = daily_bull & (daily_slice['close'] > daily_slice['SMA_200'].fillna(0))
+        daily_bull = daily_bull & (daily_slice['close'] > daily_slice['SMA_200'])
 
     if daily_use_golden:
-        daily_bull = daily_bull & (daily_slice['SMA_50'] > daily_slice['SMA_200'].fillna(0))
+        daily_bull = daily_bull & (daily_slice['SMA_50'] > daily_slice['SMA_200'])
 
     # shift(1)：日線條件以前一根收盤計算，避免當根先視
     daily_bull_shifted = daily_bull.shift(1).fillna(False)

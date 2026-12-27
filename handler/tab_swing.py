@@ -342,6 +342,10 @@ def render(btc, curr, funding_rate, proxies,
             # 否則和下方判定矛盾（跌破防守線時下方一律是賣出訊號）
             swing_advice, swing_advice_color = resonance_advice(
                 funding_rate, broken_stop=_ma_label(exit_ma_key) if is_exit else "")
+        elif ema_dist > 1.5 and is_exit:
+            # 下方判定此時是「賣出訊號」，不可同時叫人留意進場點
+            swing_advice = f"⛔ 均線多頭，但現價低於防守線（{_ma_label(exit_ma_key)}），先不進場"
+            swing_advice_color = "#ff4b4b"
         elif ema_dist > 1.5:
             swing_advice = "📈 趨勢偏多，離 EMA20 較遠，進場留意回檔"
             swing_advice_color = "#ffeb3b"

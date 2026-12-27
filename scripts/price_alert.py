@@ -13,6 +13,9 @@ scripts/price_alert.py
 防重複推播：alert_state.json 的 armed_defense（遲滯）。跌破推一次後解除武裝，
 要回升到「門檻＋ALERT_PRICE_REARM_GAP」才重新武裝；重新武裝後再跌破就是新事件，
 同一天也照推（2026-12-26 使用者拍板；之前另有「每曆日最多一次」，當天第二次跌破會漏推）。
+
+決策窗的提醒與收尾看的是「事件還在不在」（未達重新武裝價），不是「現在在不在線下」：
+價格彈回防守線與重新武裝價之間時照樣計時（2026-12-27；之前會整段停擺、24 小時收尾也不推）。
 """
 
 import json
@@ -46,6 +49,11 @@ _SEND_FAILURES: list = []
 SEND_FAILURE_MARKER = os.path.join(_REPO_ROOT, "line_send_failures.txt")
 
 
+# 決策窗的提醒與收尾看的是「事件過了多久」，推失敗下一場照時間重送，不必重看同一段價格；
+# 其餘（首響、階梯、保險絲）看的是價格，推失敗要扣住取樣起點（見 main 結尾）
+_WINDOW_LABEL = "決策窗"
+
+
 def _record_send_failure(label: str) -> None:
     print(f"❌ {label} 推送失敗：state 不前進，下次執行重送")
     _SEND_FAILURES.append(label)
@@ -55,7 +63,7 @@ def _write_send_failure_marker() -> None:
     """只在 GitHub Actions 寫標記檔（本機閘門擋下也算失敗，不該在 repo 留檔）。"""
     if not _SEND_FAILURES:
         return
-    print(f"X 本場共 {len(_SEND_FAILURES)} 則推送失敗：{_SEND_FAILURES}")
+    print(f"X 本場共 {len(_SEND_FAILURES)} 項失敗：{_SEND_FAILURES}")
     if not os.getenv("GITHUB_ACTIONS"):
         return
     with open(SEND_FAILURE_MARKER, "w", encoding="utf-8") as f:
@@ -124,21 +132,53 @@ def _maybe_push_tiers(price: float, state: dict) -> None:
         _record_send_failure("防守階梯到價")
 
 
+def _tick_decision_window(price: float, state: dict) -> None:
+    """事件進行中：到里程碑就提醒、滿 24 小時就收尾（每則只推一次；推失敗不前進，下次重送）。"""
+    elapsed_h = (_now() - datetime.fromisoformat(state["defense_event_start"])).total_seconds() / 3600.0
+    if elapsed_h >= DEFENSE_DECISION_WINDOW_H:
+        print(f"🔒 決策窗屆滿（{elapsed_h:.1f}h ≥ {DEFENSE_DECISION_WINDOW_H}h），推播窗關閉（預設不防守）")
+        if notify_defense_window_close(price):
+            state["defense_window_closed"] = True
+        else:
+            _record_send_failure(f"{_WINDOW_LABEL}屆滿")
+        return
+    sent_idx = state.get("defense_reminder_idx", 0)
+    due_idx = _due_reminder_idx(elapsed_h, sent_idx)
+    if due_idx > sent_idx:
+        print(f"⏰ 決策窗提醒：事件後 {elapsed_h:.1f}h，推播第 {due_idx} 則里程碑提醒")
+        if notify_defense_reminder(price, elapsed_h, due_idx):
+            state["defense_reminder_idx"] = due_idx
+        else:
+            _record_send_failure(f"{_WINDOW_LABEL}第 {due_idx} 則提醒")
+    else:
+        print(f"ℹ️  決策窗內（{elapsed_h:.1f}h），下個里程碑未到，略過。")
+
+
+# 現價來源依序試，前一個失敗才用下一個（GitHub Actions 是美國 IP，Binance 可能回 451，所以排最後）
+_PRICE_SOURCES = (
+    ("Coinbase", "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+     lambda j: j["data"]["amount"]),
+    ("Kraken", "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+     lambda j: j["result"]["XXBTZUSD"]["c"][0]),
+    ("Binance", "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+     lambda j: j["price"]),
+)
+
+
 def fetch_btc_price() -> float | None:
-    """透過 Coinbase 公開 API 取得 BTC 現價（GitHub Actions 環境適用）。"""
-    try:
-        resp = safe_get(
-            "https://api.coinbase.com/v2/prices/BTC-USD/spot",
-            timeout=10,
-            verify=SSL_VERIFY,
-        )
-        resp.raise_for_status()
-        price = float(resp.json()["data"]["amount"])
-        print(f"✅ BTC 現價: ${price:,.0f}")
-        return price
-    except Exception as e:
-        print(f"❌ 取得 BTC 現價失敗: {e}")
-        return None
+    """取得 BTC 現價：依 _PRICE_SOURCES 順序，全部失敗回 None。"""
+    for name, url, pick in _PRICE_SOURCES:
+        try:
+            resp = safe_get(url, timeout=10, verify=SSL_VERIFY)
+            resp.raise_for_status()
+            price = float(pick(resp.json()))
+            if not 0 < price < float("inf"):      # 0、負數、NaN 都不是價格，不可拿去判防守線
+                raise ValueError(f"價格不合理：{price}")
+            print(f"✅ BTC 現價（{name}）: ${price:,.0f}")
+            return price
+        except Exception as e:  # noqa: BLE001
+            print(f"❌ {name} 取得 BTC 現價失敗: {e}")
+    return None
 
 
 WINDOW_FALLBACK_MIN = 90    # 沒有上次取樣時間時往回看幾分鐘（排程每小時一次、實際常延遲半小時）
@@ -196,7 +236,12 @@ def _fuse2_line_live() -> str:
 def main() -> None:
     price = fetch_btc_price()
     if price is None:
-        print("無法取得現價，本次跳過警報檢查。")
+        # 這一場等於沒有盯盤，不可綠燈帶過：寫標記檔讓 workflow 在上傳狀態「之後」判失敗並發告警
+        # （直接 exit 1 會跳過上傳）。狀態不動，下一場從上次取樣時間補查。
+        names = "／".join(n for n, _, _ in _PRICE_SOURCES)
+        print(f"::error title=price_alert::現價來源全部失敗（{names}），本場沒有檢查防守線")
+        _SEND_FAILURES.append(f"現價來源全部失敗（{names}），本場沒有檢查防守線")
+        _write_send_failure_marker()
         sys.exit(0)
 
     state = _load_state()
@@ -217,6 +262,7 @@ def main() -> None:
     # U5-①（2026-07-14）：全量警報後進入 24h 決策窗——窗內按 DEFENSE_REMINDER_HOURS
     # 里程碑重推短提醒，屆滿推「窗關閉＝預設不防守（U5-②）」後本事件靜默直到 rearm。
     rearm_price = ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP
+    window_open = bool(not armed and state.get("defense_event_start") and not state.get("defense_window_closed"))
     if price <= ALERT_PRICE_LOW:
         if armed:
             print(f"🛡️  防守事件：BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，發送防守警報（三連響）")
@@ -232,26 +278,8 @@ def main() -> None:
                 state["defense_tiers_notified"] = _hit_tier_triggers(price, DEFENSE_LADDER)
             else:
                 _record_send_failure("防守首響")
-        elif not armed and state.get("defense_event_start") and not state.get("defense_window_closed"):
-            elapsed_h = (_now() - datetime.fromisoformat(state["defense_event_start"])
-                         ).total_seconds() / 3600.0
-            if elapsed_h >= DEFENSE_DECISION_WINDOW_H:
-                print(f"🔒 決策窗屆滿（{elapsed_h:.1f}h ≥ {DEFENSE_DECISION_WINDOW_H}h），推播窗關閉（預設不防守）")
-                if notify_defense_window_close(price):
-                    state["defense_window_closed"] = True
-                else:
-                    _record_send_failure("決策窗屆滿")
-            else:
-                sent_idx = state.get("defense_reminder_idx", 0)
-                due_idx = _due_reminder_idx(elapsed_h, sent_idx)
-                if due_idx > sent_idx:
-                    print(f"⏰ 決策窗提醒：事件後 {elapsed_h:.1f}h，推播第 {due_idx} 則里程碑提醒")
-                    if notify_defense_reminder(price, elapsed_h, due_idx):
-                        state["defense_reminder_idx"] = due_idx
-                    else:
-                        _record_send_failure(f"決策窗第 {due_idx} 則提醒")
-                else:
-                    print(f"ℹ️  決策窗內（{elapsed_h:.1f}h），下個里程碑未到，略過。")
+        elif window_open:
+            _tick_decision_window(price, state)
         else:
             reason = f"事件已收尾（回升至 ${rearm_price:,.0f} 才重新武裝）"
             print(f"ℹ️  BTC ${price:,.0f} <= ${ALERT_PRICE_LOW:,.0f}，{reason}，略過。")
@@ -274,12 +302,19 @@ def main() -> None:
             state.pop("defense_tiers_notified", None)
             state.pop("prereg_fuse_notified", None)
             print(f"🔄 BTC ${price:,.0f} >= ${rearm_price:,.0f}，防守警報重新武裝。")
+        elif window_open:   # 防守線與重新武裝價之間：事件還沒結束，提醒與收尾照時間走（階梯與保險絲不在線上判）
+            _tick_decision_window(price, state)
         else:
             print(f"✓ BTC ${price:,.0f} > ${ALERT_PRICE_LOW:,.0f}，未觸及防守門檻。")
 
-    # 本場有推播失敗就不前進取樣起點：下一場重看同一段區間最低價，失敗的推播才重送得出來
-    if not _SEND_FAILURES:
-        state["last_check_at"] = check_end.isoformat(timespec="seconds")
+    # 本場有「看價格」的推播失敗就不前進取樣起點：下一場重看同一段區間最低價，失敗的推播才重送得出來。
+    # 決策窗的提醒與收尾不算：扣住的話，下一場又看到舊低點、不重新武裝，再跌破就沒有首響
+    # 武裝中抓不到區間最低價也不前進（停在這場的起點），下一場補查同一段，中間的插針才不會漏；
+    # 事件中（含這場剛首響或剛重新武裝）起點照樣前進，否則回升那場又看到舊低點、不重新武裝，再跌破就沒有首響，
+    # 或拿上一個事件的低點再響一次（代價：事件中抓不到的那段若插到新一階會漏）。
+    if all(f.startswith(_WINDOW_LABEL) for f in _SEND_FAILURES):
+        next_start = window_start if window_low is None and armed and state.get("armed_defense", True) else check_end
+        state["last_check_at"] = next_start.isoformat(timespec="seconds")
     _save_state(state)
     _write_send_failure_marker()
 

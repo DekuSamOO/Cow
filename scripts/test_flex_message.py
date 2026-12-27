@@ -28,7 +28,7 @@ load_dotenv(dotenv_path=os.path.join(_REPO_ROOT, '.env'))
 from service.realtime import fetch_realtime_data
 from service.market_data import fetch_market_data
 from service.local_db_reader import read_btc_daily
-from service.onchain import _fetch_funding_rate_history
+from service.onchain import _fetch_funding_rate_history, latest_fresh_funding
 from core.indicators import calculate_technical_indicators, calculate_ahr999
 from core.swing_signals import resonance_advice
 from core.bear_bottom import calculate_bear_bottom_indicators, calculate_market_cycle_score
@@ -69,9 +69,8 @@ def get_decision_data():
         if btc_df is None or btc_df.empty: btc_df = read_btc_daily()
         
         funding_df = _fetch_funding_rate_history()
-        latest_funding = None
-        if not funding_df.empty:
-            latest_funding = funding_df['fundingRate'].iloc[-1]
+        latest_funding = latest_fresh_funding(funding_df)   # 抓不到或太舊就是 None；用 0 會被當成「中性」
+        if latest_funding is not None:
             from core.relative_high import FUNDING_HOT_8H   # 門檻收回 core 單一來源
             f_is_hot = latest_funding >= FUNDING_HOT_8H
             summary["funding_text"] = f"{'🔴' if f_is_hot else '🟢'} {latest_funding:.4f}%"

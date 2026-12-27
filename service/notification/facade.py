@@ -1,5 +1,5 @@
 from datetime import datetime
-from config import ALERT_PRICE_LOW, DEFENSE_LADDER, DEFENSE_DECISION_CARD
+from config import ALERT_PRICE_LOW, ALERT_PRICE_REARM_GAP, DEFENSE_LADDER, DEFENSE_DECISION_CARD
 from service.notification import core as _core
 from service.notification.core import (
     _send_line_message,
@@ -211,9 +211,16 @@ def build_defense_burst_texts(n_burst: int) -> list[str]:
 def build_defense_reminder(price: float, elapsed_h: float, nth: int) -> str:
     """U5-①：決策窗內里程碑提醒（純函數供測試對拍）。"""
     left_h = max(0, _u5_window_h() - elapsed_h)
+    if price < ALERT_PRICE_LOW:
+        where = f"仍低於防守線 ${ALERT_PRICE_LOW:,.0f}"
+    elif price == ALERT_PRICE_LOW:
+        where = f"正好在防守線 ${ALERT_PRICE_LOW:,.0f}"
+    else:   # 2026-12-27：彈回線上但事件未結束時也會提醒，不可再寫「仍低於」
+        where = (f"已回升到防守線 ${ALERT_PRICE_LOW:,.0f} 之上，"
+                 f"未達重新武裝價 ${ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP:,.0f}")
     return (
         f"⏰ 防守決策窗提醒（第{nth}則）\n"
-        f"💰 BTC 現價: ${price:,.0f}（仍低於防守線 ${ALERT_PRICE_LOW:,.0f}）\n"
+        f"💰 BTC 現價: ${price:,.0f}（{where}）\n"
         f"⏳ 距預設裁定剩 {left_h:.0f} 小時——屆時未行動＝預設不防守（U5-②）\n"
         f"📋 推移表與決策卡見首響訊息"
     )
