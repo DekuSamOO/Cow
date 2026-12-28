@@ -1,5 +1,7 @@
 # CLAUDE.md — Cow（BTC 投資戰情室）
 
+> **原則文件**：改功能先讀 `docs/PRODUCT.md`，改畫面、卡片或通知先讀 `docs/DESIGN.md`，碰到金鑰、寫入正式資料、對外發送先讀 `docs/SECURITY.md`。標【猜】的是未經使用者確認的推測，不可當成規則；與本檔衝突時以本檔為準。
+
 **路徑：** `D:\Users\63191\Documents\GitHub\Cow`　**Live：** https://mfyyo9qf5mymsrouxkfdgj.streamlit.app
 
 > **📌 否決史唯一正本**：vault `Literature Note\04 程式技術\4b Cow 開發決策史.md` 第三節。
