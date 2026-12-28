@@ -21,11 +21,8 @@ tests/test_dual_invest.py
 
 [Task #10] pytest 測試，覆蓋 dual_invest.py 核心邏輯
 """
-import math
 import pytest
 import pandas as pd
-import numpy as np
-from datetime import datetime
 
 import sys
 import os

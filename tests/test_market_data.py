@@ -17,7 +17,6 @@ import os
 import tempfile
 import pytest
 import pandas as pd
-import numpy as np
 from datetime import datetime, timedelta
 
 # 確保可以 import 專案模組

@@ -1,6 +1,4 @@
-import pytest
 import pandas as pd
-import numpy as np
 from core.swing_signals import compute_entry_mask, compute_exit_mask
 
 def test_swing_signals_parity():

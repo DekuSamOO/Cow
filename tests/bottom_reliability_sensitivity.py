@@ -18,8 +18,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import warnings; warnings.filterwarnings("ignore")
 import logging; logging.disable(logging.CRITICAL)
 import copy
-import numpy as np
-import pandas as pd
 
 from service.market_data import fetch_market_data
 from service.bottom_metrics import get_latest_bottom_metrics

@@ -22,9 +22,8 @@ core/relative_low.py  ·  v1.0
   - derivatives 負費率子項 2026-06 已回歸重校門檻（AUC 0.626，判別帶在淺負；見 funding_threshold_calib）。
 """
 import math
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Tuple
 
-import numpy as np
 import pandas as pd
 
 from core.divergence import detect_bottom_divergence_combo

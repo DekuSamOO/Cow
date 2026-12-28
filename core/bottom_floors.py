@@ -22,7 +22,6 @@ core/bottom_floors.py
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 import math
-import numpy as np
 import pandas as pd
 
 from core.season_forecast import project_bear_bottom

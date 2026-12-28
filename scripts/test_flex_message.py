@@ -8,12 +8,8 @@ scripts/test_flex_message.py
 """
 
 import os
-import sys
 import urllib3
-import requests
-from core.http_client import safe_get, safe_post
-import pandas as pd
-from datetime import datetime
+from core.http_client import safe_post
 from dotenv import load_dotenv
 
 # 強制關閉 SSL 驗證

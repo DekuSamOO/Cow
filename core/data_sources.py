@@ -1,5 +1,5 @@
 import logging
-from typing import Callable, List, Tuple, Any, Optional
+from typing import Callable, List, Tuple, Any
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)

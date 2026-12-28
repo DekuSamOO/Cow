@@ -10,7 +10,7 @@ data_manager.py
 import pandas as pd
 import logging
 import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 
 logger = logging.getLogger(__name__)
 import urllib3          # [Task #1] SSL 警告靜默
@@ -18,8 +18,7 @@ import os
 import time             # [Task #3] 指數退避 sleep
 import sqlite3          # [Task #4] SQLite 資料庫連線
 import threading        # [Task #4] 寫入鎖，防止多執行緒同時寫入
-from datetime import datetime, timedelta, timezone
-import asyncio
+from datetime import datetime, timezone
 from dotenv import load_dotenv  # [Task #8] 從 .env 讀取環境變數
 
 # 從集中設定檔讀取 SSL 動態驗證旗標

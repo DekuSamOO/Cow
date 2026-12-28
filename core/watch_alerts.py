@@ -14,7 +14,7 @@ core/watch_alerts.py · 警戒引擎（E2）— 觸價/訊號變化事件，純�
 import datetime
 import json
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from core.watch_plan import TradePlan
 

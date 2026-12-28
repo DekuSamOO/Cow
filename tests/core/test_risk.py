@@ -51,7 +51,6 @@ def test_atr_risk_rows_empty_on_insufficient_data():
 
 
 # ── 部位上限（風險預算反推）：案例出自 2026-12-08 finance-calc-reviewer 事前模式手算 ──
-import math as _math
 
 import pytest
 

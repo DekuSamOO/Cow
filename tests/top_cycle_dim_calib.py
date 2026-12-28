@@ -33,8 +33,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
-from core.pit_ladder import percentile_score, LADDER_HIGH
-from tests.radar_decision_bench import load_crypto, replay_crypto
+from core.pit_ladder import percentile_score
+from tests.radar_decision_bench import load_crypto
 
 TRAIN_END = pd.Timestamp("2024-01-01")
 FWD = 180                    # 體制量法的前瞻日數（見雷達評估標準 No.3b）

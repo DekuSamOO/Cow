@@ -16,7 +16,7 @@ import yfinance as yf
 import streamlit as st
 from datetime import datetime, timedelta, timezone
 import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 import urllib3
 
 # 從集中設定檔讀取 SSL 動態驗證旗標

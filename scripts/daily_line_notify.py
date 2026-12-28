@@ -6,11 +6,9 @@ v2: 整合原 JustVibe 四季日報內容（季節徽章 + 底部支撐三指標
 """
 
 import os
-import sys
 import json
 import urllib3
-import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 from datetime import datetime, timezone, timedelta, date
 
 SEASON_BG_COLOR = {
@@ -57,13 +55,12 @@ from config import SSL_VERIFY
 if not SSL_VERIFY:
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-from service.realtime import fetch_realtime_data
 from service.market_data import fetch_market_data
 from service.onchain import _fetch_funding_rate_history, latest_fresh_funding
 from core.indicators import calculate_technical_indicators, calculate_ahr999
 from core.swing_signals import resonance_advice
 from core.bear_bottom import calculate_bear_bottom_indicators, calculate_market_cycle_score
-from core.season_forecast import forecast_price, STATS as _SEASON_STATS
+from core.season_forecast import forecast_price
 from core.bottom_floors import compute_all_bottom_estimates
 from core.risk import compute_atr_risk
 from service.bottom_metrics import get_latest_bottom_metrics, fetch_hashrate_history_ths

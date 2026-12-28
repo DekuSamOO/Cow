@@ -13,7 +13,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from datetime import datetime
 
-from core.miner_cost import electricity_breakeven, all_in_cost, eff_jth, btc_per_day
+from core.miner_cost import electricity_breakeven, all_in_cost, eff_jth
 from core.season_forecast import extrapolate_bottom_mult, STATS, _bottom_mults
 from service.bottom_metrics import fetch_hashrate_history_ths, to_frame
 

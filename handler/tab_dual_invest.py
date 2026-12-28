@@ -15,10 +15,9 @@ import streamlit as st
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import pandas as pd
-import numpy as np
 
 from strategy.dual_invest import (_RISK_FREE_FALLBACK, get_current_suggestion,
-                                  calculate_ladder_strategy, get_dynamic_risk_free_rate)
+                                  get_dynamic_risk_free_rate)
 from handler.components._utils import stop_if_no_indicators
 
 

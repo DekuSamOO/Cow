@@ -27,7 +27,6 @@ import sys
 import argparse
 import sqlite3
 
-import numpy as np
 import pandas as pd
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -17,8 +17,7 @@ import math
 import time
 import numpy as np
 import pandas as pd
-import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 import urllib3          # [Task #1] SSL 警告靜默（與其他模組一致）
 from datetime import timedelta
 

@@ -8,7 +8,7 @@ core/divergence.py
 
 供 core/relative_high（頂背離）與未來抄底（底背離）共用。
 """
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 import numpy as np
 import pandas as pd
 

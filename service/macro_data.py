@@ -32,14 +32,11 @@ FRED 公開 CSV API 說明:
   - DEXJPUS : 美元兌日圓（日頻）
 """
 import io
-import math
 import logging
-import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 
 logger = logging.getLogger(__name__)
 import pandas as pd
-import numpy as np
 import yfinance as yf
 import streamlit as st
 

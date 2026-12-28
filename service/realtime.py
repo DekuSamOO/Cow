@@ -17,8 +17,7 @@ TTL=60s，每分鐘刷新
   - OI 下降           → 持倉平倉，趨勢動能衰竭
 """
 import logging
-import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 import urllib3   # [Task #1] 引入 urllib3 以關閉 SSL 警告
 import streamlit as st
 from dataclasses import dataclass

@@ -4,7 +4,7 @@ import pytest
 
 from core.trend_direction import (
     compute_trend_score, trend_meta, compute_trend_direction,
-    WEIGHTS_TREND, ADX_NO_TREND, WEAK_TREND_DISCOUNT,
+    WEIGHTS_TREND, WEAK_TREND_DISCOUNT,
 )
 
 

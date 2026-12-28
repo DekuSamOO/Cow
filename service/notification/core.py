@@ -1,11 +1,9 @@
 import os
-import json
 import uuid
 import logging
 import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_post
 import urllib3
-from datetime import datetime
 from dotenv import load_dotenv
 
 # 從集中設定檔讀取 SSL 旗標

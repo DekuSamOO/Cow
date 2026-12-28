@@ -29,7 +29,7 @@ import pandas as pd
 
 from core.relative_low_tw import compute_relative_low_tw, WEIGHTS_LOW_TW
 from tests.radar_bench_tw import (TW_DB, DEFAULT_STOCKS, WARMUP, DIV_WINDOW,
-                                  load_stock, fwd_ret)
+                                  load_stock)
 from tests.radar_eval_standard import realized_sigma_h, swing_events, auc, event_window_mask, LEAD
 
 TRAIN_END = pd.Timestamp("2024-01-01")

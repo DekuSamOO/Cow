@@ -19,9 +19,8 @@ core/relative_high.py  ·  v1.0
    權重為**專家設定（未擬合）**，介面以 UNFITTED_DIMS 標示。
 """
 import math
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, List, Tuple
 
-import numpy as np
 import pandas as pd
 
 from core.divergence import detect_top_divergence_combo

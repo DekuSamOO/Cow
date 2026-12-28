@@ -18,7 +18,6 @@ scripts/tw_label_sweep.py  ·  台股維度 v0.3 弱維強化 — P4 labeling �
 import os
 import sys
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

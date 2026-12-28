@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import warnings; warnings.filterwarnings("ignore")
 import logging; logging.disable(logging.CRITICAL)
 import numpy as np
-import pandas as pd
 
 from service.market_data import fetch_market_data
 from core.indicators import calculate_technical_indicators, calculate_ahr999

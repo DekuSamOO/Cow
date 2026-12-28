@@ -10,7 +10,7 @@
 import pytest
 
 from core.pit_ladder import (pit_percentile, percentile_score,
-                             LADDER_HIGH, LADDER_LOW, DEFAULT_WINDOW)
+                             LADDER_HIGH, LADDER_LOW)
 from core.relative_low import (_score_cycle, _score_technical_low, _score_sentiment_low,
                                _score_onchain_low, relative_low_meta, WEIGHTS_LOW)
 from core.relative_high import escape_top_meta

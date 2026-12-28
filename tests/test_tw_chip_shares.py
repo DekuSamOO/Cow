@@ -1,5 +1,4 @@
 """service.tw_chip.get_shares_outstanding 單元測試（TWSE/TPEx OpenAPI，requests 全部 mock，零網路）。"""
-import time
 
 import service.tw_chip as tw_chip
 

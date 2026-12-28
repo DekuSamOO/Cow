@@ -45,7 +45,7 @@ core/season_forecast.py  ·  v1.4
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Tuple, Optional, Any, cast, List, Dict
+from typing import Tuple, Optional, Any, Dict
 import numpy as np
 import pandas as pd
 

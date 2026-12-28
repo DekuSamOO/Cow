@@ -33,7 +33,7 @@ from service.market_data import fetch_market_data
 from service.onchain import fetch_aux_history
 from core.indicators import calculate_technical_indicators, calculate_ahr999
 from core.bear_bottom import calculate_bear_bottom_indicators
-from core.relative_high import compute_escape_top_score, annualize_funding
+from core.relative_high import compute_escape_top_score
 
 ORDER = 10
 HORIZON = 60

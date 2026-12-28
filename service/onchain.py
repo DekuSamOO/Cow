@@ -7,11 +7,9 @@ service/onchain.py
 [Task #2] 非同步抓取：_fetch_funding_rate_history 改用 httpx.AsyncClient 並行發送請求
 [Task #3] Geo-block 備援：Binance 遭遇 451 時，直接抓取 Bybit/OKX 最新數據，避開舊時間戳限制
 """
-import time
 import asyncio
 import logging
-import requests
-from core.http_client import safe_get, safe_post
+from core.http_client import safe_get
 import urllib3          
 import httpx            
 import pandas as pd

@@ -1,6 +1,5 @@
 """core/backtest_robustness 單元測試（DSR + Monte Carlo）。"""
 import numpy as np
-import pytest
 
 from core.backtest_robustness import (
     _norm_cdf, _norm_ppf,

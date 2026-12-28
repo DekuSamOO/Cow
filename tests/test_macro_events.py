@@ -12,7 +12,6 @@ import sys
 import os
 from datetime import datetime
 
-import pytest
 
 from service.macro_events import get_next_macro_event
 

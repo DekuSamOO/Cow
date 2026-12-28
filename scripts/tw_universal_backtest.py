@@ -24,8 +24,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core.relative_universal import (score_volume_price_top, score_volume_price_bottom,  # noqa: E402
-                                     score_structure_top, score_structure_bottom)
+from core.relative_universal import (score_structure_top, score_structure_bottom)  # noqa: E402
 from tw_dim_backtest import auc   # noqa: E402  單一來源，不重造 AUC
 
 # S-3（2026-07-06）：改相對路徑，假設 tw_stock_climber 與 Cow 為同層 sibling repo；

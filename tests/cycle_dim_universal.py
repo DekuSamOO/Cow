@@ -34,7 +34,6 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from tests.radar_bench_tw import TW_DB, DEFAULT_STOCKS
-from tests.radar_eval_standard import realized_sigma_h, swing_events, base_rate, threshold_metrics
 
 FWD_TD = 120        # 交易日（約半年）
 MIN_OBS = 400       # expanding 分位的最小樣本

@@ -16,7 +16,6 @@ PE/PB 另測「個股自身分位」(per-stock expanding rank) vs 絕對值，�
 import os
 import sys
 
-import numpy as np
 import pandas as pd
 from scipy.stats import mannwhitneyu
 

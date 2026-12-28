@@ -17,8 +17,6 @@ core/momentum.py
   根因：MOP 2012 的動能溢酬來自「**58 個資產分散**的趨勢跟隨」，靠跨資產分散；單一 BTC 無此結構。
   → **維持參考不計分**，除非日後有跨幣種/多資產框架再重測。勿再單獨把 BTC TSM 塞進加權。
 """
-import math
-from typing import Optional
 
 # 月 ≈ 30 日（BTC 為 365 日市場）；3M / 6M / 12M
 _LOOKBACKS = (90, 180, 365)

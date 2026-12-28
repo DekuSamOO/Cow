@@ -1,12 +1,11 @@
 """tests/core/test_relative_high.py — 相對高點評分單元測試（合成資料，確定性）"""
-import math
 import numpy as np
 import pandas as pd
 import pytest
 
 from core.relative_high import (
     annualize_funding, compute_escape_top_score, escape_top_meta,
-    compute_cycle_top_estimates, FUNDING_ANN_RED, WEIGHTS, UNFITTED_DIMS,
+    compute_cycle_top_estimates, WEIGHTS, UNFITTED_DIMS,
 )
 
 

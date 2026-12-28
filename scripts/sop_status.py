@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _REPO)
 
-from core.sentinel_board import (HEDGE_BATCHES, HEDGE_G3_PEAK, HEDGE_G3_WINDOW,
+from core.sentinel_board import (HEDGE_G3_PEAK, HEDGE_G3_WINDOW,
                                  closed_daily_rsi, crosscheck_daily_rsi)
 
 ARTIFACT_NAME = "escape-alert-state"
