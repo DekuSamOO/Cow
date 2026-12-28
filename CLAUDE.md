@@ -23,7 +23,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe -m streamlit run app.py
 D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.py --push
 ```
 
-排程 `Cow OI Snapshot`（09:00，跑 `collector\run_oi_snapshot.bat` → `--year <今年> --push`）
+排程 `Cow OI Snapshot`（09:00＋登入後 5 分鐘（2026-12-28 加，兩場都會 push），跑 `collector\run_oi_snapshot.bat` → `--from-year <7 天前的年份> --push`）
 判斷有沒有跑，看 `LastRunTime` **不要看 `LastTaskResult`**（詳 `_governance\OPS-notes.md`）。
 
 雲端 workflow **不靠 GitHub schedule**（2026-12-03 起；GitHub 排程延遲 6～8 小時、price_alert 曾整天 0 次），
@@ -43,7 +43,7 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 > 不 commit 也不 push），這部分沒問題。問題在最後一步 **`git push` 推的是「整個分支」
 > 不是「剛才那個 commit」**——這是 git 的本質，改不掉。
 >
-> 所以只要本地有任何未推的 commit 躺著，**隔天 09:00 排程就會替你決定把它推出去**。
+> 所以只要本地有任何未推的 commit 躺著，**隔天 09:00 或下次登入後 5 分鐘，排程就會替你決定把它推出去**。
 > 2026-08-06 實際發生過：一筆文件 commit 被當日的 K 線更新順手帶上 `origin/main`。
 >
 > **紀律**：在 Cow **不要留「還沒想清楚、暫時不想推」的本地 commit**。
