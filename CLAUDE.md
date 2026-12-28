@@ -51,6 +51,10 @@ D:\Users\63191\AppData\Local\anaconda3\python.exe collector/btc_price_collector.
 > （2026-08-06 評估過「push 前檢查是否有非資料 commit，有就只警告不推」的方案，
 > **否決**——會讓「價格資料每天上雲」這個核心功能變得不可靠，為罕見情況犧牲天天要用的東西。）
 
+> [!danger] 本 repo 是**公開的**——執行紀錄、artifact、commit、README 任何人都看得到
+> 防守觸發價、強平價、部位數量**不可**印進 log、存成明文狀態檔或寫進文件；需要保存就加密或改用代號。
+> 作法與理由見 README v3.88～v3.90。
+
 > [!danger] 所有對外推播都經過單一閘門，不要為了方便拿掉
 > 憑證由 `.env` 的 `load_dotenv()` 自動載入，所以沒有閘門時「在本機試跑推播腳本」＝真的推到使用者手機。
 > 閘門：`service/notification/core.py::_outbound_allowed()`（日常 LINE／防守 LINE／Telegram 三條路共用）：

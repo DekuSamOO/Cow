@@ -417,8 +417,12 @@ def snapshot_market_state():
 # Git Push
 # ══════════════════════════════════════════════════════════════════════════════
 
-def git_push():
-    """將 db/ 目錄下的 SQLite 檔案 commit 並推送到遠端。"""
+def git_push() -> bool:
+    """將 db/ 目錄下的 SQLite 檔案 commit 並推送到遠端。
+
+    回傳 False＝資料沒上雲（push 四次全失敗或 git 出錯）；沒有新變更算成功。
+    呼叫端要據此回非 0 結束碼，否則排程與夜間健檢都會當成功（2026-12-26 實例）。
+    """
     print("\n──────────────────────────────────────────")
     print("Git: 提交並推送至雲端...")
 
@@ -436,7 +440,7 @@ def git_push():
         )
         if not result.stdout.strip():
             print("  ✓ 無新變更，跳過 commit")
-            return
+            return True
 
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         msg = f"data: update BTC/USDT 15m klines [{now_str}]"
@@ -460,15 +464,17 @@ def git_push():
             )
             if push_result.returncode == 0:
                 print(f"  ✓ Push 成功 → origin/{branch}")
-                return
+                return True
             wait = 2 ** attempt
             print(f"  Push 失敗（嘗試 {attempt+1}/4），{wait}s 後重試...")
             time.sleep(wait)
 
         print("  ✗ Push 全部失敗，請手動執行 git push")
+        return False
 
     except subprocess.CalledProcessError as exc:
         print(f"  ✗ Git 操作失敗：{exc.stderr.decode().strip()}")
+        return False
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -527,7 +533,8 @@ def main():
     snapshot_market_state()
 
     if args.push:
-        git_push()
+        if not git_push():
+            sys.exit(1)
     else:
         print("\n提示：加上 --push 參數可自動提交並推送至雲端")
         print("      或手動執行：git add db/ && git commit -m 'data: update klines' && git push")
