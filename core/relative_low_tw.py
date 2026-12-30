@@ -6,7 +6,7 @@ core/relative_low_tw.py  ·  v0.4（2026-07-02 疊加新維回測拍板 + 反指
 四維（總分 100）：
   槓桿清洗 40（融資大減＝散戶斷頭）      ← 舊校準 AUC 0.564，2026-08-26 重驗 0.490 不成立（見下）；v0.4 提權 30→40
   技術回穩 30（底背離 + RSI 超賣）       ← 複用 core/divergence（與加密同源、已驗證）；v0.4 提權 25→30
-  法人吸籌 20（三大法人買超）           ← 〔弱〕swing AUC 0.542
+  法人吸籌 20（三大法人買超）           ← 〔弱〕swing AUC 0.542（2026-12-30 籌碼延後一日重跑 0.526）
   估值深跌 10（PE/PB 絕對值低）         ← 〔雜訊〕swing AUC 0.45（台股便宜≠反彈，價值陷阱）→ 大降權
 
 校準關鍵：
@@ -36,8 +36,8 @@ PE/PB 用絕對值（與逃頂一致）。〔弱/雜訊〕維度＝已回測 AUC
   總分          100  88.6%   2.7%    0.486
 
 端到端門檻決策品質（`tests/radar_bench_tw.py`）：15/30/45/55/65/75 六個門檻的
-**lift 全部落在 0.96~1.15x**（1.0＝與亂猜無異），且 15 分門檻觸發 59% 的交易日＝常亮。
-對照同一批資料的台股**逃頂**側：65 分 lift 1.93x —— 同框架、同資料，只有抄底側沒訊號。
+**lift 全部落在 0.96~1.15x**（1.0＝與亂猜無異；2026-12-30 重跑 0.99~1.28x，AUC 中位 0.510，結論不變），且 15 分門檻觸發 59% 的交易日＝常亮。
+對照同一批資料的台股**逃頂**側：65 分 lift 1.93x（2026-12-30 重跑：舊口徑 1.56x、籌碼延後一日 1.50x，14 檔、兩者差距在雜訊內）—— 同框架、同資料，只有抄底側沒訊號。
 
 **為什麼與上表的 0.564 衝突**：舊校準用**固定 ±18%／60 日**標記真底；
 2026-08-26 改用**波動標準化**門檻（k_bot=1.90 x 該標的當下 60 日 σ，
@@ -56,7 +56,7 @@ PE/PB 用絕對值（與逃頂一致）。〔弱/雜訊〕維度＝已回測 AUC
 from typing import Dict, Tuple
 
 from core.divergence import detect_bottom_divergence_combo
-from core.relative_universal import rescale_dim, _nan, low_meta_ladder, avg_vol as _avg_vol
+from core.relative_universal import rescale_dim, _nan, low_meta_ladder, avg_vol as _avg_vol, bars_through
 
 WEIGHTS_LOW_TW = {
     "leverage": 40, "technical": 30, "institution": 20, "valuation": 10,
@@ -156,7 +156,8 @@ def compute_relative_low_tw(row, df=None, *, chip=None,
     signals = {
         "leverage": rescale_dim(_score_leverage_low(chip.get("margin")), WEIGHTS_LOW_TW["leverage"]),
         "technical": rescale_dim(_score_technical_low(row, df), WEIGHTS_LOW_TW["technical"]),
-        "institution": _score_institution_low(chip.get("institutional"), df_settled),
+        "institution": _score_institution_low(
+            chip.get("institutional"), bars_through(df_settled, chip.get("inst_as_of") or chip.get("as_of"))),
         "valuation": _score_valuation_low(chip.get("valuation")),
     }
     score = max(0, min(100, int(sum(s["score"] for s in signals.values()))))

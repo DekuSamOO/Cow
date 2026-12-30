@@ -299,7 +299,7 @@ function panelMeta(kind,score){
     score>5?["無底部訊號","var(--red)"]:["實證否決區（≤5）","var(--red)"];
 }
 /* 台股面板：權重/門檻同 twHigh（抄底四維重驗無訊號，已撤下）；TDCC 集保瀏覽器抓不到 → 該維 0 分（簡化版） */
-function twHigh(ind,chip){
+function twHigh(ind,chip,asOf){
   var div=divergenceCombo(ind,"top");
   var dS=div.n>=2?20:div.n===1?roundEven(9+5*div.strength):0;
   var rsi=ind.last.RSI_14,rS=0;
@@ -312,6 +312,7 @@ function twHigh(ind,chip){
     if(pe!=null&&pe>0)peS=pe>=40?16:pe>=25?9:pe>=18?4:0;
     if(pb!=null&&pb>0)pbS=pb>=5?14:pb>=3?8:pb>=2?3:0;
     valuation={name:"估值過高",score:peS+pbS,max:30,
+      naPart:(pe!=null&&pe>0?0:16)+(pb!=null&&pb>0?0:14), /* 虧損股沒有 PE：這幾分拿不到 */
       label:"PE "+(pe==null?"—":pe.toFixed(1))+"；PB "+(pb==null?"—":pb.toFixed(2))}; }
   var snap=volSnapshot(ind.bars),volume;
   if(!snap)volume={name:"量能見頂",score:0,max:18,na:true,label:"量能 資料不足"};
@@ -325,7 +326,9 @@ function twHigh(ind,chip){
     label:"融資餘額日增 "+signed(chg)+"%"};
   var net=chip.totalNet,institution;
   if(net==null)institution={name:"法人派發",score:0,max:4,na:true,label:"法人 無資料"};
-  else{ var av=avgVol(ind.bars),ratio=av?net/av*100:null;
+  else{ /* 籌碼退到前一天時，均量也只算到那一天（同 core/relative_universal.py::bars_through） */
+    var vb=asOf?ind.bars.filter(function(b){return !b.date||b.date<=asOf;}):ind.bars;
+    var av=avgVol(vb.length?vb:ind.bars),ratio=av?net/av*100:null;
     if(ratio===null)institution={name:"法人派發",score:net<0?2:0,max:4,label:"法人 "+(net<0?"賣超":"買超/平")};
     else institution={name:"法人派發",max:4,
       score:ratio<=-20?4:ratio<=-8?2:ratio<=-3?1:0,
@@ -356,7 +359,7 @@ function cryptoPanels(ind,ext){
   if(ext.fng!=null)gS=ext.fng>=90?10:ext.fng>=80?8:ext.fng>=75?5:ext.fng>=70?3:0;
   var sentiment={name:"情緒過熱",score:gS,max:15,na:ext.fng==null,
     label:"恐懼貪婪 "+(ext.fng==null?"—":Math.round(ext.fng))+"；BTC.D 無源 0 分"};
-  var macro={name:"總經逆風",score:0,max:10,na:true,label:"總經行事曆未內建"};
+  var macro={name:"總經逆風",score:0,max:7,na:true,label:"總經行事曆未內建"};
   var escDims=[derivatives,technical,onchain,sentiment,macro];
   var escScore=Math.max(0,Math.min(100,escDims.reduce(function(a,d){return a+d.score;},0)));
   var em=panelMeta("esc",escScore);
@@ -383,8 +386,7 @@ function cryptoPanels(ind,ext){
   var bsent={name:"情緒恐慌",score:bgS,max:15,na:ext.fng==null,
     label:"恐懼貪婪 "+(ext.fng==null?"—":Math.round(ext.fng))+"；BTC.D 無源 0 分"};
   var bonchain={name:"鏈上吸籌",score:0,max:16,na:true,label:"ETF/SOPR/MVRV 瀏覽器抓不到"};
-  var bmacro={name:"總經順風",score:0,max:10,na:true,label:"總經行事曆未內建"};
-  var lowDims=[cycle,lderiv,btech,bsent,bonchain,bmacro];
+  var lowDims=[cycle,lderiv,btech,bsent,bonchain];
   var lowScore=Math.max(0,Math.min(100,lowDims.reduce(function(a,d){return a+d.score;},0)));
   var lm=panelMeta("low",lowScore);
   var low={title:"抄底",score:lowScore,cap:100,level:lm[0],color:lm[1],dims:lowDims};
@@ -691,7 +693,7 @@ function panelsAt(info,data,i,ind){
   var date=data.bars[i].date,p;
   if(info.kind==="tw"){
     var c=chipAsOf(data,i);
-    p=[twHigh(ind,c.chip)];p.asOf=c.asOf;
+    p=[twHigh(ind,c.chip,c.asOf)];p.asOf=c.asOf;
     return p;
   }
   var last=i===data.bars.length-1,f=data.fundingByDate[date];
@@ -1151,7 +1153,7 @@ function statCard(k,v,s,color){
     (color?' style="color:'+color+'"':"")+">"+esc(v)+'</div><div class="s">'+s+"</div></div>";
 }
 /* 缺資料的維度合計幾分：這些分數是「不知道」不是「沒有訊號」，要跟總分一起看 */
-function naMax(p){ return p.dims.reduce(function(a,d){return a+(d.na?d.max:0);},0); }
+function naMax(p){ return p.dims.reduce(function(a,d){return a+(d.na?d.max:d.naPart||0);},0); }
 function naNote(p){ var m=naMax(p); return m?m+" 分的維度無資料":""; }
 function dimScore(d){ return (d.na?"—":d.score)+"/"+d.max; }
 /* 換天時卡片高度只增不減，主圖才不會在滑鼠底下跳動 */

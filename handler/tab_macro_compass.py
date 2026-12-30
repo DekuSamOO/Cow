@@ -385,7 +385,7 @@ def _render_dip_block(btc, curr, funding_rate, fng_val, realtime_data):
     level, color = rl['low_level'], rl['low_color']
     sig = rl['low_signals']
 
-    st.caption('六維加權 0–100（長週期深跌＋合約超冷＋技術回穩＋情緒恐慌＋鏈上吸籌＋總經順風），分數越高越低估。')
+    st.caption('五維加權 0–100（長週期深跌＋合約超冷＋技術回穩＋情緒恐慌＋鏈上吸籌），分數越高越低估。')
     gauge = go.Figure(go.Indicator(
         mode='gauge+number', value=score,
         title={'text': "波段抄底評分<br><span style='font-size:0.8em;color:gray'>Swing Dip-Buy</span>",
@@ -417,20 +417,17 @@ def _render_dip_block(btc, curr, funding_rate, fng_val, realtime_data):
         | 0-{LOW_VETO_VALIDATED} | ⛔ **實證否決區** | 不進場（其後180日中位 +1.3% vs 其他日 +27.5%，p=2e-07；非 BTC 幣對 4/4 獨立驗收通過） |
         """)
 
-    # 六維卡片
+    # 五維卡片（抄底）
     dim_names = {'cycle': '① 長週期深跌', 'derivatives': '② 合約超冷', 'technical': '③ 技術回穩',
-                 'sentiment': '④ 情緒恐慌', 'onchain': '⑤ 鏈上吸籌', 'macro': '⑥ 總經順風'}
+                 'sentiment': '④ 情緒恐慌', 'onchain': '⑤ 鏈上吸籌'}
     unfitted = set(rl.get('unfitted_dims', []))
-    rule_based = set(rl.get('rule_based_dims', []))   # 規則式維度（如 macro 事件臨近）不可統計擬合
-    cols = st.columns(6)
+    cols = st.columns(5)
     accumulating = []
     for col, (key, name) in zip(cols, dim_names.items()):
         s = sig[key]
         bar_pct = (s['score'] / s['max'] * 100) if s['max'] else 0
         if key in unfitted:
             tag = " <span style='color:#ff9800;font-size:0.7rem;'>(未擬合)</span>"
-        elif key in rule_based:
-            tag = " <span style='color:#5dade2;font-size:0.7rem;'>(規則式)</span>"
         else:
             tag = ""
         if '累積中' in s['label'] or '無資料' in s['label']:
@@ -490,14 +487,13 @@ _ESCAPE_RUBRIC_MD = """
 | | SOPR (8) | ≥1.08→8｜≥1.05→6｜≥1.03→4｜≥1.01→2｜其餘→0 |
 | ④ 情緒過熱 **15** | F&G 貪婪 (10) | ≥90→10｜≥80→8｜≥75→5｜≥70→3｜其餘→0 |
 | | BTC.D 下降 (5) | 下降 / ≤−1.0pp→5｜≤−0.5pp→3｜其餘→0 |
-| ⑤ 總經逆風 **10** | 通膨/就業 hawkish (7) | 通膨升溫 +4、就業強勁 +3（上限 7） |
-| | 事件臨近 (3) | ≤1日→3｜≤3日→2｜≤7日→1｜無→0 |
+| ⑤ 總經逆風 **7** | 通膨/就業 hawkish (7) | 通膨升溫 +4、就業強勁 +3（上限 7）；7 日內有重大數據只提示、不計分 |
 
 等級：≥75 強烈逃頂｜≥60 明確過熱（觸發 LINE 逃頂警報）｜≥45 偏熱警戒｜≥25 中性｜<25 無過熱
 """
 
 _LOW_RUBRIC_MD = """
-**🟢 抄底評分 · 六維計分標準**（滿分 100，分數越高越低估；命中較低門檻者取該檔分數）
+**🟢 抄底評分 · 五維計分標準**（滿分 100，分數越高越低估；命中較低門檻者取該檔分數）
 
 | 維度（滿分） | 子項 | 計分門檻 |
 |---|---|---|
@@ -512,16 +508,12 @@ _LOW_RUBRIC_MD = """
 | | BTC.D 上升 (5) | 上升 / ≥1.0pp→5｜≥0.5pp→3｜其餘→0 |
 | ⑤ 鏈上吸籌 **10**〔SOPR已驗·ETF灰燈〕 | ETF 連續流入 (6) | ≥7日→6｜≥5日→4｜≥3日→2｜其餘→0 |
 | | SOPR 割肉 (4) | ≤0.92→4｜≤0.95→3｜≤0.98→2｜其餘→0 |
-| ⑥ 總經順風 **10**〔規則式＋待FRED〕 | 通膨/就業 dovish (7)〔待FRED回補驗證〕 | 通膨降溫 +4、就業轉弱 +3（上限 7） |
-| | 事件臨近 (3)〔規則式·不可擬合〕 | ≤1日→3｜≤3日→2｜≤7日→1｜無→0 |
 
 等級（2026-08-25 重校、2026-08-26 新增最低級；門檻正本＝`core.relative_low` 的具名常數）：
 ≥56 強力抄底｜≥54 明確低估（觸發 LINE 抄底訊號）｜≥45 偏冷觀察｜≥26 中性｜6~25 無底部訊號〔未驗證〕｜**≤5 ⛔ 實證否決區**
 
 〔未擬合〕＝權重採專家設定、歷史樣本不足「待累積後可回測」（如 OI 自建快照）；〔灰燈〕＝資料源在純幣安環境可能缺漏。
 〔SOPR已驗〕＝SOPR 子項 2026-06 敏感度驗證通過（方向正確、加入無害；ETF 子項 2024+ 資料薄沿用專家權重）。
-〔規則式〕＝event-window 事件臨近本質為規則式風險旗標、**永久不可統計擬合**，由規則正確性背書（非權重存疑）。
-〔待FRED〕＝dovish flags（通膨/就業）可擬合，但無歷史源（FRED 公司網路被擋）→ 待雲端/家用網路回補後 backtest。
 """
 
 
@@ -540,7 +532,7 @@ def _render_swing_radar(btc, curr, funding_rate, fng_val, realtime_data):
     with dip_tab:
         rl = _render_dip_block(btc, curr, funding_rate, fng_val, realtime_data)
     _render_composite_action(td, rh, rl)
-    with st.expander('📖 完整評分標準與計分方式（逃頂五維 ＋ 抄底六維，每一檔門檻）', expanded=False):
+    with st.expander('📖 完整評分標準與計分方式（逃頂五維 ＋ 抄底五維，每一檔門檻）', expanded=False):
         st.markdown(_ESCAPE_RUBRIC_MD)
         st.markdown(_LOW_RUBRIC_MD)
 

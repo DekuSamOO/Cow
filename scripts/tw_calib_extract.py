@@ -4,8 +4,9 @@ scripts/tw_calib_extract.py  ·  台股維度校準 — S1 資料抽取層（離
 讀 tw_stock_climber 的 SQLite（唯讀），建 panel（date×stock）供 S2 判別力分析：
   - forward 60d 報酬（Adj_Close 優先、缺則 Close）
   - PE / PB（估值，當日）
-  - fin_chg_pct（融資餘額日變化% — 槓桿）
-  - inst_ratio（三大法人買賣超 / 近20日均量 % — 法人）
+  - fin_chg_pct（融資餘額日變化% — 槓桿；**前一日**的值）
+  - inst_ratio（三大法人買賣超 / 近20日均量 % — 法人；分子分母都是**前一日**的值）
+    ↑ 2026-12-30 起：融資與法人當晚才公布，T 日收盤時只看得到 T-1，舊版用 T 日＝偷看一天
   - tdcc major_pct / retail_pct（集保大戶/散戶，merge_asof 取 ≤ 當日最近週五；僅2023-09起，樣本薄）
 
 輸出快取 parquet（regenerable，勿 commit）。**只讀 climber DB，不寫**。
@@ -51,10 +52,12 @@ def build_features(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
     # forward 60d 報酬
     dq["fwd_ret"] = g["price"].shift(-_FWD_DAYS) / dq["price"] - 1
     # 融資日變化%（fill_method=None：資料缺口保持 NaN，不 ffill 造假 0% 變化）
-    dq["fin_chg_pct"] = g["Margin_Balance"].pct_change(fill_method=None) * 100
+    chg = g["Margin_Balance"].pct_change(fill_method=None) * 100
+    dq["fin_chg_pct"] = chg.groupby(dq["Stock_ID"], sort=False).shift(1)
     # 法人 / 近20日均量
     dq["avg_vol_20"] = g["Volume"].transform(lambda s: s.rolling(20, min_periods=5).mean())
-    dq["inst_ratio"] = dq["Total_Inst_BuySell"] / dq["avg_vol_20"].where(dq["avg_vol_20"] > 0) * 100
+    ratio = dq["Total_Inst_BuySell"] / dq["avg_vol_20"].where(dq["avg_vol_20"] > 0) * 100
+    dq["inst_ratio"] = ratio.groupby(dq["Stock_ID"], sort=False).shift(1)
 
     # TDCC merge_asof：每 (stock,date) 取 ≤ 當日最近週五的集保
     tdcc = tdcc.copy()

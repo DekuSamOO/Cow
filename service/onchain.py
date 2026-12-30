@@ -53,6 +53,7 @@ def fetch_aux_history():
     # 補救：資金費率（非同步抓取）。過舊也要補：ccxt 那條路抓不到時會默默回 SQLite 舊快取，
     # 只看「空不空」的話快取一旦建立就永遠停在那天
     if _funding_is_stale(funding):
+        no_cache = funding is None or funding.empty
         fetched = _fetch_funding_rate_history()
         cut = fetched.attrs.get("backup_after")      # 部分頁失敗時，這之後是備援來源：只補快取沒有的時點，不蓋掉 Binance 舊值
         if cut is not None:
@@ -61,7 +62,8 @@ def fetch_aux_history():
         funding = _merge_funding(funding, fetched)
         # [C-17] ccxt 路徑目前所有環境皆無法使用（SSL 攔截 / Streamlit Cloud 451），
         # 持久化寫回 SQLite 快取，避免每次啟動都要重新對外抓取
-        if funding is not None and not funding.empty:
+        # 沒有快取、這次又全是備援（Bybit／OKX 最近 33～66 天）→ 不存：表裡沒有來源欄，存了會被當成幣安全史
+        if not funding.empty and not (no_cache and cut == _ALL_BACKUP):
             try:
                 data_manager._df_to_sqlite(funding, 'funding_history')
             except Exception as e:
@@ -70,6 +72,9 @@ def fetch_aux_history():
     return _clean(tvl, "tvl"), _clean(stable, "stable"), _clean(funding, "funding")
 
 _FUNDING_STALE_H = 12      # 資費每 8 小時結算一次，超過 12 小時沒新值＝至少漏一筆
+
+
+_ALL_BACKUP = pd.Timestamp("1970-01-01", tz="UTC")   # backup_after 用這個值＝整批都是備援來源
 
 
 _FUNDING_GAP_DAYS = 400    # 評分最多回看 365 天，這段內有缺口也要補
@@ -278,8 +283,11 @@ async def _fetch_funding_rate_async() -> pd.DataFrame:
 
     logger.warning("[Market] Binance 資金費率抓取失敗或最新一筆太舊 (可能遇到 451 封鎖)，啟動備援機制...")
     fallback = await _fetch_fallback_funding_rate_async()
-    if df.empty or fallback.empty:
-        return df if fallback.empty else fallback
+    if fallback.empty:
+        return df
+    if df.empty:
+        fallback.attrs["backup_after"] = _ALL_BACKUP
+        return fallback
     merged = _merge_funding(fallback, df)      # 同一時點以 Binance 為準
     merged.index = merged.index.tz_localize("UTC")   # 與單一來源時相同，回傳帶 UTC 時區的索引
     merged.attrs["backup_after"] = df.index[-1].round("s")

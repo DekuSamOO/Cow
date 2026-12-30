@@ -76,8 +76,9 @@ def _load_stock_df(con, stock_id: str, min_date: str) -> pd.DataFrame:
     df = calculate_technical_indicators(df, backtest_mode=True)
     df["PE"] = dq["PE"]
     df["PB"] = dq["PB"]
-    df["total_inst"] = dq["Total_Inst_BuySell"]
-    df["fin_chg_pct"] = dq["Margin_Balance"].pct_change(fill_method=None) * 100
+    # 融資與法人當晚才公布：T 日收盤決策只看得到 T-1（2026-12-30 起；均量由 as_of 對齊同一天）
+    df["total_inst"] = dq["Total_Inst_BuySell"].shift(1)
+    df["fin_chg_pct"] = (dq["Margin_Balance"].pct_change(fill_method=None) * 100).shift(1)
     df["price"] = dq["Adj_Close"].fillna(dq["Close"]).astype(float)
     for n in _FWD:
         df[f"fwd_{n}"] = df["price"].shift(-n) / df["price"] - 1
@@ -90,6 +91,7 @@ def _chip_at(df: pd.DataFrame, pos: int) -> dict:
         "valuation": {"pe": r.get("PE"), "pb": r.get("PB")},
         "margin": {"fin_chg_pct": r.get("fin_chg_pct")},
         "institutional": {"total_net": r.get("total_inst")},
+        "as_of": str(df.index[pos - 1].date()) if pos else None,
     }
 
 

@@ -18,7 +18,7 @@ catch (e) { if (e !== NO_DOM) throw e; }
 });
 
 function panel(p) {
-  return { score: p.score, level: p.level,
+  return { score: p.score, level: p.level, naMax: sandbox.naMax(p),
     dims: p.dims.map(function (d) { return { name: d.name, score: d.score, max: d.max, na: !!d.na }; }) };
 }
 function run(c) {
@@ -28,7 +28,7 @@ function run(c) {
     var p = sandbox.cryptoPanels(ind, c.ext);
     out.esc = panel(p[0]); out.low = panel(p[1]);
   }
-  if (c.want.indexOf("tw") >= 0) out.tw = panel(sandbox.twHigh(ind, c.chip));
+  if (c.want.indexOf("tw") >= 0) out.tw = panel(sandbox.twHigh(ind, c.chip, c.asOf));
   if (c.want.indexOf("trend") >= 0) out.trend = sandbox.trendScore(ind);
   if (c.want.indexOf("div") >= 0) {
     out.top = sandbox.divergenceCombo(ind, "top"); out.bottom = sandbox.divergenceCombo(ind, "bottom");

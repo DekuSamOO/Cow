@@ -8,8 +8,8 @@ core/relative_high_tw.py  ·  v0.5（2026-07-02 疊加新維回測拍板）
   技術衰竭 30（頂背離 + RSI 超買）        ← 複用 core/divergence（與加密同源、已驗證）
   估值過高 30（PE/PB 絕對值高）          ← ✅ 最強維（swing 逃頂 AUC PE 0.626/PB 0.640）
   量能見頂 18（近 5 日均量處個股自身高分位）← ✅ v0.3 新增（swing 逃頂 AUC 0.648，跨 labeling 穩健、抄底側中性）
-  槓桿過熱 10（融資增速高＝散戶追高）      ← 〔弱〕swing AUC 0.538
-  法人派發  4（三大法人賣超）            ← 〔弱/雜訊〕swing AUC 0.519 → 降權
+  槓桿過熱 10（融資增速高＝散戶追高）      ← 〔弱〕swing AUC 0.533
+  法人派發  4（三大法人賣超）            ← 〔弱/雜訊〕swing AUC 0.511 → 降權
   籌碼鬆動  8（TDCC 散戶持股比高）       ← 〔弱・樣本薄 2023-09起〕swing AUC 0.538
   量價背離  8（量增價縮＝出貨）          ← 〔弱〕swing AUC 0.509（2026-11-20 修正回測；原 0.566 為 bug 值）
 
@@ -28,6 +28,10 @@ core/relative_high_tw.py  ·  v0.5（2026-07-02 疊加新維回測拍板）
   v0.5→v0.5.1：**2026-08-10 均量視窗校準**（`scripts/tw_volwindow_calib.py`）量能維由單日量
             改吃 `VOL_WINDOW`=5 日均量（判別力等價、判讀更穩，見 `vol_pctile`）；並新增
             `forming_last` 供 live 盤中排除未結算今日棒。**配重與分級門檻不動。**
+  2026-12-30：融資、法人改用**前一日**的值重跑（當晚才公布，T 日收盤看不到；舊版偷看一天）：
+            swing 逃頂（≥2024）融資 0.536→0.533、法人 0.511→0.511；總分 65 分門檻 lift 1.56x→1.50x
+            （`tests/radar_bench_tw.py` 14 檔、約 2017~2026-12-29）。配重與門檻不動。
+            檔頭各維 AUC 只有融資、法人換成這次的值，其餘仍是 2026-07 的（同次重跑：PE 0.635、PB 0.648、散戶 0.561）。
 PE/PB **用絕對值非分位**（swing 重測：絕對 PE 0.626 大勝個股分位 0.452/0.452，且分位多次反向 <0.5）。
 量能維用**個股自身分位**（爆量見頂）非絕對量（跨股不可比）；P4 驗證其逃頂 0.61–0.67、抄底 0.49–0.51 不對稱
 → 非「會大動」的移動幅度混淆（券資比/波動率分位即因雙向皆 >0.55 被否決）。
@@ -37,7 +41,7 @@ from typing import Optional, Dict, Tuple
 
 from core.divergence import detect_top_divergence_combo
 from core.relative_universal import (score_volume_price_top, rescale_dim, midrank_pctile,
-                                     _nan, high_meta_ladder, avg_vol as _avg_vol)
+                                     _nan, high_meta_ladder, avg_vol as _avg_vol, bars_through)
 
 WEIGHTS_HIGH_TW = {
     "technical": 30, "valuation": 30, "volume": 18, "leverage": 10, "institution": 4, "tdcc": 8,
@@ -195,13 +199,13 @@ def _score_leverage_high(margin) -> dict:
     """槓桿過熱（max 10，〔弱〕）= 融資餘額增速高（散戶追高加槓桿）。"""
     if not margin or margin.get("fin_chg_pct") is None:
         return {"score": 0, "max": 10, "label": "融資 ⚪ 無資料",
-                "note": "融資增速高＝散戶追高〔弱 AUC 0.538〕", "sub": {}}
+                "note": "融資增速高＝散戶追高〔弱 AUC 0.533〕", "sub": {}}
     chg = margin["fin_chg_pct"]
     if chg >= 5: s, l = 10, f"融資 🔴 暴增 {chg:+.1f}%（散戶追高）"
     elif chg >= 3: s, l = 7, f"融資 🟠 大增 {chg:+.1f}%"
     elif chg >= 1: s, l = 3, f"融資 🟡 增 {chg:+.1f}%"
     else: s, l = 0, f"融資 ⚪ {chg:+.1f}%（未過熱）"
-    return {"score": s, "max": 10, "label": l, "note": "融資餘額日變化〔弱 AUC 0.538〕",
+    return {"score": s, "max": 10, "label": l, "note": "融資餘額日變化〔弱 AUC 0.533〕",
             "sub": {"fin_chg_pct": chg}}
 
 
@@ -209,7 +213,7 @@ def _score_institution_high(institutional, df) -> dict:
     """法人派發（max 4，〔弱/雜訊〕）= 三大法人賣超（近20日均量正規化）。"""
     if not institutional or institutional.get("total_net") is None:
         return {"score": 0, "max": 4, "label": "法人 ⚪ 無資料",
-                "note": "三大法人賣超〔弱 AUC 0.519，降權〕", "sub": {}}
+                "note": "三大法人賣超〔弱 AUC 0.511，降權〕", "sub": {}}
     net = institutional["total_net"]
     av = _avg_vol(df)
     ratio = (net / av * 100) if av else None
@@ -219,7 +223,7 @@ def _score_institution_high(institutional, df) -> dict:
     elif ratio <= -8: s, l = 2, f"法人 🟡 賣超 {ratio:+.0f}%均量"
     elif ratio <= -3: s, l = 1, f"法人 🟡 小賣 {ratio:+.0f}%均量"
     else: s, l = 0, f"法人 ⚪ {ratio:+.0f}%均量（買/平）"
-    return {"score": s, "max": 4, "label": l, "note": "三大法人買賣超/均量〔弱 AUC 0.519〕",
+    return {"score": s, "max": 4, "label": l, "note": "三大法人買賣超/均量〔弱 AUC 0.511〕",
             "sub": {"total_net": net, "ratio_pct": ratio}}
 
 
@@ -246,7 +250,8 @@ def compute_relative_high_tw(row, df=None, *, chip=None,
     法人派發的均量分母）改以最後一根已結算日棒為準，不用只累積到當下的當日量去比歷史整日量
     （理由見 `vol_pctile`）。改動時三個都要顧：漏掉 institution 會讓法人賣超/均量的分母偏小。
     價格類維度（技術衰竭）仍用進行式那根＝當下價，語意本就該即時。
-    回測/校準腳本餵的是 EOD 日線，維持預設 False（PiT 口徑不變）。"""
+    回測/校準腳本餵的是 EOD 日線，維持預設 False（PiT 口徑不變）。
+    法人維的均量再截到法人資料日（chip["inst_as_of"]，沒有就用 chip["as_of"]），見 `bars_through`。"""
     chip = chip or {}
     df_settled = df.iloc[:-1] if (forming_last and df is not None and len(df) >= 2) else df
     signals = {
@@ -254,12 +259,24 @@ def compute_relative_high_tw(row, df=None, *, chip=None,
         "valuation": _score_valuation_high(chip.get("valuation")),
         "volume": _score_volume_high(df, forming_last=forming_last),
         "leverage": _score_leverage_high(chip.get("margin")),
-        "institution": _score_institution_high(chip.get("institutional"), df_settled),
+        "institution": _score_institution_high(
+            chip.get("institutional"), bars_through(df_settled, chip.get("inst_as_of") or chip.get("as_of"))),
         "tdcc": _score_tdcc_high(chip.get("tdcc")),
         "vol_price": rescale_dim(score_volume_price_top(df_settled), WEIGHTS_HIGH_TW["vol_price"]),
     }
+    # 共用函式的說明寫「未回測校準」；台股逃頂側已回測過（見 WEAK_DIMS_HIGH_TW 註解），說明改寫
+    signals["vol_price"]["note"] = "量增價縮＝出貨訊號〔弱・回測 AUC 0.509，僅供參考〕"
     score = max(0, min(100, int(sum(s["score"] for s in signals.values()))))
     return score, signals
+
+
+def reachable_max_tw(signals: Dict[str, dict]) -> int:
+    """這一次最多拿得到幾分（clamp 100）：扣掉缺資料而必為 0 分的部分。只供顯示，不影響計分與門檻。
+    虧損股沒有本益比 → 92；PE、PB 都沒有（如 ETF）→ 78；再缺其他籌碼就更低。"""
+    v = signals["valuation"]["sub"]
+    lost = sum(m for k, m in (("pe", 16), ("pb", 14)) if _nan(v.get(k)) or v[k] <= 0)
+    lost += sum(signals[k]["max"] for k in ("volume", "leverage", "institution", "tdcc") if not signals[k]["sub"])
+    return min(100, sum(WEIGHTS_HIGH_TW.values()) - lost)
 
 
 def relative_high_tw_meta(score: int) -> Tuple[str, str, str]:

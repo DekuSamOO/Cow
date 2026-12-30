@@ -338,7 +338,9 @@ def _derive_market_axis(df: Optional[pd.DataFrame], current_halving: datetime,
     市場軸 M（v2，3 日防抖）。純函數：從 df 倒推最後 _M_WINDOW_DAYS 個交易日的
     原始 M 狀態序列，逐日推進「生效狀態」——連續 _M_HYSTERESIS_DAYS 日一致且與
     現行生效狀態不同才切換，否則沿用（dd 在門檻邊界抖動時不反覆翻轉）。
-    無需外部持久化：生效狀態由本次算的整段窗推出。
+    無需外部持久化：生效狀態由歷史推出。窗內有連續 3 日同態時，結果與窗前無關；
+    沒有（門檻邊界持續震盪）就再往前找到最近一次連續 3 日同態當起點，
+    否則會拿窗內第一天的原始判定當起點，窗每天往後移、狀態就跟著每天翻。
 
     回傳 (state, raw_trace)：state ∈ {"bull","mid","bear"}；raw_trace 為窗內
     逐日原始判定（供測試/除錯，非防抖後的結果）。df 不足時回 ("mid", [])。
@@ -355,14 +357,27 @@ def _derive_market_axis(df: Optional[pd.DataFrame], current_halving: datetime,
         return "mid", []
     n = len(df_naive.index)
     lookback = min(_M_WINDOW_DAYS, n)
-    raw_trace, up_trace = [], []
-    for i in range(n - lookback, n):
+
+    def _day(i):
         day_df = df_naive.iloc[: i + 1]
-        price_i = float(day_df["close"].iloc[-1])
-        ms_i = analyze_market_state(price_i, day_df, current_halving)
+        ms_i = analyze_market_state(float(day_df["close"].iloc[-1]), day_df, current_halving)
         up_i = bool(ms_i["is_above_sma200"])
-        raw_trace.append(_raw_market_axis(ms_i["drawdown_from_ath"], up_i))
-        up_trace.append(up_i)
+        return _raw_market_axis(ms_i["drawdown_from_ath"], up_i), up_i
+
+    def _settled(seq):
+        k = _M_HYSTERESIS_DAYS
+        return any(len(set(seq[j: j + k])) == 1 for j in range(len(seq) - k + 1))
+
+    days = [_day(i) for i in range(n - lookback, n)]
+    raw_trace, up_trace = [d[0] for d in days], [d[1] for d in days]
+    window_trace = list(raw_trace)
+    start = n - lookback
+    if not _settled(raw_trace):
+        while start > 0 and not _settled(raw_trace[:_M_HYSTERESIS_DAYS]):
+            start -= 1
+            raw_i, up_i = _day(start)
+            raw_trace.insert(0, raw_i)
+            up_trace.insert(0, up_i)
     effective = raw_trace[0]
     for i in range(1, len(raw_trace)):
         # 逃生門（2026-09-02 新增）：站上年線即刻脫離空頭 family，不等 3 日防抖。
@@ -387,7 +402,7 @@ def _derive_market_axis(df: Optional[pd.DataFrame], current_halving: datetime,
             window = raw_trace[i - (_M_HYSTERESIS_DAYS - 1): i + 1]
             if len(set(window)) == 1 and window[0] != effective:
                 effective = window[0]
-    return effective, raw_trace
+    return effective, window_trace
 
 
 # 十六象限查表（design §2；2026-09-02 由十二格擴為 4×4，市場軸加 deep_bear）：

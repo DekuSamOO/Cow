@@ -31,7 +31,7 @@ dashboard（tab D2.5）**共用同一函式**，杜絕兩邊算法漂移。
 
 ### 相對高/低點雷達（逃頂＋抄底）
 
-**單一真實來源**：`core/relative_high.py`（逃頂五維）＋`relative_low.py`（抄底六維）＋
+**單一真實來源**：`core/relative_high.py`（逃頂五維）＋`relative_low.py`（抄底五維）＋
 `trend_direction.py`（趨勢方向四維）。dashboard、`BTC_WATCH.py`、LINE 推播共用。
 
 配重與 AUC → FINDINGS No.2~No.4；權重以 `WEIGHTS`／`WEIGHTS_LOW` 為單一真實來源，
@@ -52,7 +52,7 @@ dashboard（tab D2.5）**共用同一函式**，杜絕兩邊算法漂移。
 
 （「OI×Funding 假頂折減」「反指標整段移除」兩條留在 CLAUDE.md〈三大核心系統〉，此處只放改 WEIGHTS 的步驟）
 
-- **改 WEIGHTS 必做三件事**：①重算 `BTC_WATCH.TOP_CAP`/`LOW_CAP`（**現為 99，勿用
+- **改 WEIGHTS 必做三件事**：①重算 `BTC_WATCH.TOP_CAP`/`LOW_CAP`（**現為 96，勿用
   「100−7」捷徑**——clamp(100) 會蓋掉超編）；②**grep 所有 `_panel(...)` 呼叫端**確認
   `dims` tuple 與 `compute_relative_*` 回傳的 signals key **完全一致**（曾漏 `vol_price`/
   `structure`，分數算進總分卻不顯示，使用者無從判讀）；③三個消費端都要餵參數

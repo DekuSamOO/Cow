@@ -6,9 +6,9 @@ T3：台股抄底雷達逐維體檢（2026-08-26）
   D:\\Users\\63191\\AppData\\Local\\anaconda3\\python.exe tests/tw_low_dim_audit.py
 
 背景：`Github\\Cow\\歷程\\20260826findings_雙向雷達體制診斷.md` No.7b
-  台股抄底端到端 **AUC 中位 0.498、合併 lift 在 15/30/45/55/65/75 全部落在 0.96~1.15x**，
+  台股抄底端到端 **AUC 中位 0.498、合併 lift 在 15/30/45/55/65/75 全部落在 0.96~1.15x**（2026-12-30 重跑 0.99~1.28x），
   且 15 分門檻觸發 19,187 個交易日（59% 的日子）＝**常亮**。
-  對照台股逃頂在 65 分有 lift 1.93x —— 同一批資料、同一套框架，抄底側就是沒有訊號。
+  對照台股逃頂在 65 分有 lift 1.93x（2026-12-30 重跑：舊口徑 1.56x、籌碼延後一日 1.50x）—— 同一批資料、同一套框架，抄底側就是沒有訊號。
 
 本檔把 2026-08-25 加密側用過的「觸發率／滿分率／單維 AUC」體檢搬到台股抄底四維：
   leverage 40（宣稱最強維，融資清洗）／technical 30／institution 20／valuation 10
@@ -48,6 +48,7 @@ def replay_dims(df, fin_chg, inst, pe, pb, tdcc):
                        if not pd.isna(fin_chg.iloc[i]) else None),
             "institutional": ({"total_net": float(inst.iloc[i])}
                               if not pd.isna(inst.iloc[i]) else None),
+            "as_of": str(df.index[i - 1].date()),     # 籌碼是前一日的，均量跟著對齊
             "tdcc": None,     # 抄底四維不吃 tdcc（2026-07 已移除，AUC 0.422 方向反）
         }
         sc, sig = compute_relative_low_tw(row, sub, chip=chip)

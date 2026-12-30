@@ -268,7 +268,8 @@ def collect_year(year: int) -> int:
 
     year_start_ms = int(datetime(year, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
     year_end_ms   = int(datetime(year + 1, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
-    year_end_ms   = min(year_end_ms, now_ms)
+    # 只收已收完的 15 分 K：終點對齊最近的 15 分整點（從那一刻起的一根還在走，不寫進 DB）
+    year_end_ms   = min(year_end_ms, now_ms - now_ms % INTERVAL_MS)
 
     # 確定抓取起點
     # C-16 修正（2026-07-07）：原本 last_ts + INTERVAL_MS 會跳過最後一根，但那根在

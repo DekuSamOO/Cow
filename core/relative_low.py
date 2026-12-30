@@ -5,7 +5,7 @@ core/relative_low.py  ·  v1.0
 鏡像 core/relative_high.py（逃頂側），供 dashboard、Crypto/BTC_WATCH.py（path import
 本檔）、未來 LINE 抄底推播共用，杜絕邏輯漂移。
 
-六維逃底評分（0–100），權重經 tests/relative_low_backtest.py 敏感度測試（鏡像逃頂版方法）
+五維抄底評分（0–96），權重經 tests/relative_low_backtest.py 敏感度測試（鏡像逃頂版方法）
 拍板，與逃頂**非對稱**——實證顯示底部側「長週期深跌」判別力最強（AUC 0.662），
 故給最高權重；頂部側則以「合約過熱」為首。這個非對稱本身即實證發現：
 底部靠「估值便宜」（長週期指標），頂部靠「槓桿過熱」（合約指標）。
@@ -15,10 +15,8 @@ core/relative_low.py  ·  v1.0
   - onchain（SOPR）2026-06 敏感度驗證通過：單維方向正確（AUC 0.585）、加入合成無害且隨
     onchain 權重單調有益、門檻命中穩定（tests/relative_low_backtest.py::validate_unfitted_dims）
     → 已移出 UNFITTED；ETF 子項僅 2024+ 資料薄，沿用專家權重。
-  - macro 拆兩子維：event-window（事件臨近）為規則式、永久不可統計擬合 → RULE_BASED_DIMS_LOW；
-    dovish flags（通膨/就業）2026-07 已用 FRED point-in-time 回測（tests/relative_low_macro_backtest.py）：
-    對相對底部 全期 AUC 0.448（方向反）/ 費率era 0.562（弱）→ 落後確認非領先訊號 → WEAK_SUBDIMS_LOW，
-    維持低權規則式（PENDING 清空）。UNFITTED_DIMS_LOW 仍為空。
+  - macro（總經順風）2026-12-30 移除：dovish flags 對相對底部全期 AUC 0.448（方向反），
+    事件臨近沒有方向；見 WEIGHTS_LOW 上方註解。UNFITTED_DIMS_LOW 仍為空。
   - derivatives 負費率子項 2026-06 已回歸重校門檻（AUC 0.626，判別帶在淺負；見 funding_threshold_calib）。
 """
 import math
@@ -27,7 +25,7 @@ from typing import Optional, Dict, Tuple
 import pandas as pd
 
 from core.divergence import detect_bottom_divergence_combo
-from core.relative_high import annualize_funding, macro_missing_text
+from core.relative_high import annualize_funding
 from core.pit_ladder import pit_percentile, percentile_score, percentile_label
 
 
@@ -73,7 +71,7 @@ LOW_LEVEL_NEUTRAL = 26   # ⚪ 中性
 # 設計：BTCUSDT 全樣本（`tests/radar_veto_filter.py`）——分數 <=5 的日子否決 31.3%，
 #       其後 180 日報酬中位 +1.3% vs 未否決 +27.5%，Mann-Whitney p=2.0e-07。
 # 獨立驗收：改測**非 BTC 幣對**（`tests/veto_rules_acceptance.py`，標的與分數組成都不同
-#       ——MVRV/SOPR/ETF 為 BTC 專屬故為 None，正是生產上 cap 72 的實際輸入）：
+#       ——MVRV/SOPR/ETF 為 BTC 專屬故為 None，正是生產上其他幣對的實際輸入）：
 #       ETH −15.6%／SOL −16.3%／BNB −11.8%／XRP −32.5%，**4/4 方向一致**，
 #       跨檔中位 −16.0%、否決比例中位 34.6%。三條事前判準全過。
 # ⚠️ 這是**否決條件不是進場條件**：它說的是「這種日子別進場」，
@@ -82,7 +80,8 @@ LOW_LEVEL_NEUTRAL = 26   # ⚪ 中性
 #    （<=10/15/20/25 的否決比例 44~71%，事前判準 V3 全未過）→ 兩段刻意分開顯示，別再合併。
 LOW_VETO_VALIDATED = 5
 
-# 六維權重（各維最高分；理論總和 106，compute_relative_low_score clamp 到 100）
+# 五維權重（各維最高分；理論總和 96）。原第六維「總經順風」2026-12-30 移除：
+#   通膨降溫/就業轉弱對相對底部全期 AUC 0.448（方向反），事件臨近沒有方向 → 都不該加分。**勿再加回。**
 # — 經 relative_low_backtest 拍板（實證導向）
 WEIGHTS_LOW = {
     "cycle":       25,   # 一、長週期深跌（Mayer 13 + 200週 12）← 冪律 2026-08-25 移除，6 分按比例併回
@@ -90,7 +89,6 @@ WEIGHTS_LOW = {
     "technical":   20,   # 三、技術回穩（底背離 14 + RSI 超賣 6，RSI 2026-08-25 改絕對∪分位）
     "sentiment":   15,   # 四、情緒恐慌（F&G 10 + BTC.D 上升 5，F&G 2026-08-25 改絕對∪分位）
     "onchain":     16,   # 五、鏈上吸籌（ETF 連續流入 6 + SOPR 割肉 4 + MVRV-Z 深度低估 6，見下方 2026-07 驗證）
-    "macro":       10,   # 六、總經順風（降息/鴿派 7 + 事件臨近 3）灰燈
 }
 
 # 2026-07 MVRV-Z 抄底側驗證（tests/relative_ref_signals_backtest.py，本地已快取
@@ -107,21 +105,12 @@ WEIGHTS_LOW = {
 
 # 維度狀態標示（兩種不同性質，介面以不同 tag 呈現）：
 #   UNFITTED_DIMS_LOW   ＝權重採專家設定、歷史樣本不足「待累積後回測」即可擬合（如 OI 自建快照）。
-#   RULE_BASED_DIMS_LOW ＝子項本質為規則式、不可統計擬合（macro 的 event-window 事件臨近）。
 # onchain：2026-06 敏感度驗證通過，已不在任一清單（見 backtest validate_unfitted_dims）。
-# macro：拆兩子維 — event-window(事件臨近)＝規則式(永久不可擬合)；dovish flags(通膨/就業)＝
-#        2026-07 已在家用網路（FRED 可達）回測（tests/relative_low_macro_backtest.py）：
-#        point-in-time（含發布延遲，無前視）dovish_score 對相對底部 全期 AUC=0.448（方向反，
-#        底部觸發率反低於非底）、資金費率時代 AUC=0.562（弱）；增量在實際 macro 權重(λ≈0.07)
-#        下 Δ≈+0.02 可忽略。結論：dovish 為「落後確認」非「領先底部訊號」（底部領先 macro 改善）
-#        → 不給實證權重，維持低權/規則式灰燈。已測畢，PENDING 清空。
-#        （逃頂側 hawkish flags 對相對頂部 AUC=0.607/0.660 明確有效 — 頂部與升息環境同步。）
+# macro（已移除）：通膨/就業 dovish 2026-07 用 FRED point-in-time 回測（tests/relative_low_macro_backtest.py），
+#        對相對底部全期 AUC=0.448（方向反）、資金費率時代 0.562（弱）→ 落後確認，不是領先底部訊號。
+#        （逃頂側 hawkish 對相對頂部 AUC=0.607/0.660 有效，仍在 relative_high 計分。）
 UNFITTED_DIMS_LOW = ()
-RULE_BASED_DIMS_LOW = ("macro",)
-# dovish flags 回測已完成（2026-07，弱維/落後確認）→ 不再列「待回補」；保留鍵供文件追溯。
-PENDING_FIT_SUBDIMS_LOW = {}
 WEAK_SUBDIMS_LOW = {
-    "macro": "dovish flags（通膨/就業）FRED 回測=弱/落後確認（全期 AUC 0.45、費率era 0.56），維持低權規則式",
     "derivatives": ("負費率子項＝純絕對階梯；holdout AUC 0.499（n_pos=13）＝無訊號。"
                     "PiT 分位混合版已於 2026-08-25 撤回（優勢全來自未揭露的自選 cutoff，"
                     "修正後 8 個種子 0/8 勝）→ 待樣本長大重測"),
@@ -133,7 +122,7 @@ def _nan(v) -> bool:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 六維子評分
+# 五維子評分
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _score_cycle(row) -> dict:
@@ -403,41 +392,6 @@ def _score_onchain_low(etf_summary, sopr, mvrv_z=None, sopr_hist=None) -> dict:
     }
 
 
-def _score_macro_low(macro) -> dict:
-    """
-    總經順風（max 10）= 降息/鴿派(7) + 事件臨近(3)。灰燈/未擬合。
-    macro dict（皆選填）：cpi_cool / pce_cool / jobs_weak : bool；event_within_days : int。
-    降息/流動性寬鬆 → 高風險資產回流 → BTC 順風（逃頂 macro 的反向）。
-    """
-    if not macro:
-        return {"value": "—", "score": 0, "max": WEIGHTS_LOW["macro"],
-                "label": "總經 ⚪ 無資料源",
-                "note": "事件臨近=規則式(不可擬合)；通膨/就業 dovish=FRED 回測弱/落後確認(低權)",
-                "sub": {}}
-    h_s = 0
-    bits = []
-    if macro.get("cpi_cool") or macro.get("pce_cool"):
-        h_s += 4; bits.append("通膨降溫")
-    if macro.get("jobs_weak"):
-        h_s += 3; bits.append("就業轉弱")
-    h_s = min(h_s, 7)
-
-    ev = macro.get("event_within_days")
-    if ev is not None and ev <= 1:   e_s, ev_lbl = 3, "重大數據 ≤1日"
-    elif ev is not None and ev <= 3: e_s, ev_lbl = 2, "重大數據 ≤3日"
-    elif ev is not None and ev <= 7: e_s, ev_lbl = 1, "重大數據 ≤7日"
-    else:                            e_s, ev_lbl = 0, "無臨近事件"
-    if e_s: bits.append(ev_lbl)
-
-    return {
-        "value": "｜".join(bits) if bits else "中性",
-        "score": h_s + e_s, "max": WEIGHTS_LOW["macro"],
-        "label": (("總經 🟢 " + "、".join(bits)) if bits else "總經 ⚪ 中性") + macro_missing_text(macro),
-        "note": "事件臨近=規則式(不可擬合)；通膨/就業 dovish=待 FRED 回補驗證",
-        "sub": {"dovish_score": h_s, "event_score": e_s, "event_within_days": ev},
-    }
-
-
 # ══════════════════════════════════════════════════════════════════════════════
 # 綜合評分（dashboard / script 共用單一入口）
 # ══════════════════════════════════════════════════════════════════════════════
@@ -458,11 +412,12 @@ def compute_relative_low_score(
     rsi_pct_enabled: bool = True,
 ) -> Tuple[int, Dict[str, dict]]:
     """
-    相對底部六維綜合評分（0–100）。鏡像 relative_high.compute_escape_top_score。
+    相對底部五維綜合評分（0–100）。鏡像 relative_high.compute_escape_top_score。
     回傳 (score:int, signals:dict[dim] = {value,score,max,label,note,sub})。
 
     row：最新日線（含 RSI_14 / Mayer_Multiple / SMA200W_Ratio / PowerLaw_Ratio 等，
          需先過 indicators + bear_bottom）。df：完整日線（底背離用）。
+    macro：不計分（2026-12-30 起），參數保留給與逃頂側共用同一包引數的呼叫端。
     其餘為呼叫端算好的純量/dict（本層零網路請求 → 易測、可被 BTC_WATCH 自抓資料餵入）。
     mvrv_z：2026-07 已驗證計入 onchain 子分（AUC 0.732，見 WEIGHTS_LOW 上方註解），不再是純參考。
     """
@@ -472,7 +427,6 @@ def compute_relative_low_score(
         "technical":   _score_technical_low(row, df, rsi_pct_enabled),
         "sentiment":   _score_sentiment_low(fng, btc_d_trend, fng_hist),
         "onchain":     _score_onchain_low(etf_summary, sopr, mvrv_z, sopr_hist),
-        "macro":       _score_macro_low(macro),
     }
     score = int(sum(s["score"] for s in signals.values()))
     score = max(0, min(100, score))
@@ -490,7 +444,7 @@ def relative_low_meta(score: int) -> Tuple[str, str, str]:
     下兩級（45／26）稀有度正常（10.15%／35.76%），僅 25→26 隨階梯重訂微調。
     ⚠️ in-sample 校準。**不只影響分級文案**（2026-12-25 更正）：`core/action_ensemble` 直接 import
        LOW_LEVEL_STRONG／VALUE 決定行動建議與倉位區間 → 改門檻＝改行動建議，要一起評估。
-    ⚠️ 校準口徑同 escape_top_meta：重放少餵 btc_d_trend/macro，生產分數會系統性偏高。
+    ⚠️ 校準口徑同 escape_top_meta：重放少餵 btc_d_trend，生產分數會系統性偏高。
 
     2026-08-26 於最低端新增第六級 `⛔ 實證否決區`（<=LOW_VETO_VALIDATED=5）。
     **這是本雷達唯一通過獨立驗收的用法**，證據與界線見 LOW_VETO_VALIDATED 上方註解。
@@ -526,5 +480,4 @@ def compute_relative_low(
         "low_action":  action,
         "low_signals": signals,
         "unfitted_dims": list(UNFITTED_DIMS_LOW),
-        "rule_based_dims": list(RULE_BASED_DIMS_LOW),
     }

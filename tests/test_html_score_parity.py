@@ -38,7 +38,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="沒有 node，HTML 評分�
 
 # HTML 維度順序 → Python 維度鍵
 ESC = ["derivatives", "technical", "onchain", "sentiment", "macro"]
-LOW = ["cycle", "derivatives", "technical", "sentiment", "onchain", "macro"]
+LOW = ["cycle", "derivatives", "technical", "sentiment", "onchain"]
 TW = ["technical", "valuation", "volume", "leverage", "institution", "tdcc", "vol_price"]
 
 # (面板, 維度) → HTML 相對 Python 的方向：-1 只會偏低、+1 只會偏高、0 兩向都可能
@@ -51,7 +51,6 @@ WHITELIST = {
     ("low", "technical"): -1,     # RSI 沒有 PiT 分位那一半
     ("low", "sentiment"): -1,     # 恐懼貪婪沒有 PiT 分位那一半；BTC.D 抓不到
     ("low", "onchain"): -1,       # ETF／SOPR／MVRV-Z 抓不到
-    ("low", "macro"): -1,         # 總經行事曆未內建
     ("tw", "tdcc"): -1,           # 集保 TDCC 抓不到
 }
 # 分級文字：HTML 用全形斜線、否決區標出門檻，其餘須與 Python 去掉 emoji 後相同
@@ -326,6 +325,26 @@ def test_crypto_thresholds():
                  for c, h in zip(cases, run_html(cases))])
 
 
+def test_tw_chip_day_and_missing_points():
+    """籌碼比日線晚一天時的法人均量，以及「拿不到的分數」合計，兩邊要相同。"""
+    idx = pd.date_range("2026-11-02", periods=70, freq="B")
+    ind = flat_ind(70)
+    ind["bars"] = [{**b, "date": str(d.date())} for b, d in
+                   zip(bars_from([100.0] * 70, vol=[1000.0] * 69 + [21000.0]), idx)]
+    cases, want = [], []
+    for as_of in (None, str(idx[-2].date()), str(idx[-1].date())):
+        for val in (None, {"pe": None, "pb": 2.0}, {"pe": -3.0, "pb": None}, {"pe": 20.0, "pb": 2.0}):
+            cases.append({"k": "ind", "want": ["tw"], "ind": ind, "asOf": as_of,
+                          "chip": {"valuation": val, "finChgPct": 0.0, "totalNet": -90}})
+            df = frame(ind).set_index(idx)
+            _, g = tw.compute_relative_high_tw({}, df, chip={
+                "valuation": val, "margin": {"fin_chg_pct": 0.0}, "institutional": {"total_net": -90}, "as_of": as_of})
+            want.append((g["institution"]["score"], tw.reachable_max_tw(g)))
+    got = [(r["tw"]["dims"][4]["score"], min(100, 108 - r["tw"]["naMax"])) for r in run_html(cases)]
+    assert got == want
+    assert {w[0] for w in want} == {1, 2}      # 有沒有截到籌碼日，分數真的不同
+
+
 def test_tw_thresholds():
     cases = scalar_tw_cases()
     assert_same([(py_tw(c["ind"], c["chip"]), html_panel(TW, h["tw"])) for c, h in zip(cases, run_html(cases))])
@@ -420,7 +439,7 @@ def test_html_unavailable_dims_score_zero():
     """HTML 拿不到的維度必須是 0 分且標 na，不可偷偷給分。"""
     h = run_html([{"k": "ind", "want": ["crypto", "tw"], "ind": flat_ind(RSI_14=85.0),
                    "ext": {"funding8h": 0.001, "fng": 95}, "chip": NO_CHIP}])[0]
-    for side, names, blocked in (("esc", ESC, ("onchain", "macro")), ("low", LOW, ("onchain", "macro")),
+    for side, names, blocked in (("esc", ESC, ("onchain", "macro")), ("low", LOW, ("onchain",)),
                                  ("tw", TW, ("tdcc",))):
         for n, d in zip(names, h[side]["dims"]):
             if n in blocked:
@@ -429,7 +448,7 @@ def test_html_unavailable_dims_score_zero():
 
 def test_missing_data_flag():
     """na 決定畫面顯示「—」還是分數：沒資料必須標缺，有資料不可標缺（瀏覽器抓不到的維度永遠標缺）。"""
-    always = {("esc", "onchain"), ("esc", "macro"), ("low", "onchain"), ("low", "macro"), ("tw", "tdcc")}
+    always = {("esc", "onchain"), ("esc", "macro"), ("low", "onchain"), ("tw", "tdcc")}
     empty = {"k": "ind", "want": ["crypto", "tw"], "ind": flat_ind(), "ext": {"funding8h": None, "fng": None}, "chip": NO_CHIP}
     full = {**empty, "ind": flat_ind(300, RSI_14=50.0, Mayer=1.0, W200=1.5), "ext": {"funding8h": 0.0001, "fng": 50},
             "chip": {"valuation": {"pe": 15.0, "pb": 1.5}, "finChgPct": 0.5, "totalNet": 100.0}}

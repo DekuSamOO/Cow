@@ -4,8 +4,8 @@ watcher.py · 通用標的監控入口
 `python watcher.py` 進入後先輸入代號（BTCUSDT / 2330 / QQQ …），自動判定市場類別後
 進入對應深度的監控儀表板：
 
-  • BTC（BTCUSDT/BTC/…）   → 完整 BitcoinMonitor 雙向儀表板（逃頂五維＋抄底六維，原封不動）
-  • 其他幣對（ETHUSDT…）   → 參數化 BitcoinMonitor（逃頂/抄底，停用 BTC 專屬維度，可得≤68/72）
+  • BTC（BTCUSDT/BTC/…）   → 完整 BitcoinMonitor 雙向儀表板（逃頂五維＋抄底五維，原封不動）
+  • 其他幣對（ETHUSDT…）   → 參數化 BitcoinMonitor（逃頂/抄底，停用 BTC 專屬維度，可得≤65/75）
   • 台股（2330…）          → UniversalMonitor：趨勢方向＋籌碼逃頂＋操作建議（趨勢×逃頂）
                               （籌碼源未就緒時退回通用軸）
   • 美股 / 海外股          → UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能）
@@ -34,7 +34,7 @@ if _COW not in sys.path:
 from core.indicators import calculate_technical_indicators          # noqa: E402
 from core.trend_direction import compute_trend_score, trend_meta    # noqa: E402
 from core.action_ensemble import compute_trend_stance, compute_composite_action  # noqa: E402
-from core.relative_high_tw import (compute_relative_high_tw, relative_high_tw_meta,  # noqa: E402
+from core.relative_high_tw import (compute_relative_high_tw, reachable_max_tw, relative_high_tw_meta,  # noqa: E402
                                    vol_snapshot, VOL_WINDOW)
 from service.ohlc_universal import (classify_symbol, fetch_ohlc,            # noqa: E402
                                     fetch_live_quote, live_quote_freshness, KIND_LABEL,
@@ -521,11 +521,15 @@ class UniversalMonitor:
         high = None                     # E3 日誌快照用（fallback 分支無逃頂分數）
         ct_top = ""
         if self.is_tw and self._chip is not None:
-            high = compute_relative_high_tw(row, df, chip=self._chip, forming_last=forming)
-            _, top_rows = _panel(high, relative_high_tw_meta, 100, "逃頂訊號（台股籌碼）",
+            # 法人可能單獨沿用更舊的一天（_merge_chip）→ 均量要截到法人自己的資料日
+            chip = {**self._chip, "inst_as_of": self._chip_dates.get("institutional")}
+            high = compute_relative_high_tw(row, df, chip=chip, forming_last=forming)
+            cap = reachable_max_tw(high[1])
+            _, top_rows = _panel(high, relative_high_tw_meta, cap, "逃頂訊號（台股籌碼）",
                                  ("technical", "valuation", "volume", "leverage", "institution",
                                   "tdcc", "vol_price"))
-            ct_top = f"逃頂  {high[0]}/100  {_bar(high[0], 100)}  {relative_high_tw_meta(high[0])[0]}"
+            ct_top = (f"逃頂  {high[0]}/100{f'（可得≤{cap}）' if cap < 100 else ''}  "
+                      f"{_bar(high[0], 100)}  {relative_high_tw_meta(high[0])[0]}")
             # 抄底分數不進 composite（2026-12-25 撤下：四維總分 AUC 0.486），
             # 台股因此不會再出現回踩加倉／左側佈局這類「因為便宜」的建議。
             ct_comp, comp_rows, act = _composite_panel(trend[0], high[0])
@@ -693,14 +697,14 @@ def _prompt_symbol() -> str:
 def _build_monitor(info: dict):
     """依市場類別建對應 monitor（nav=True → 儀表板內可按鍵回上層/結束）。"""
     if info["is_btc"]:
-        return BitcoinMonitor(nav=True)             # 完整逃頂五維＋抄底六維（原封不動）
+        return BitcoinMonitor(nav=True)             # 完整逃頂五維＋抄底五維（原封不動）
     if info["kind"] == "crypto":
         # 非 BTC 幣對：完整逃頂/抄底，但停用 BTC 專屬維度（ETF/SOPR/BTC.D/四季論/礦工/冪律）
-        # 可得天花板：逃頂 derivatives30+technical25+F&G10+事件3=68；抄底 cycle19+deriv20+tech20+F&G10+事件3=72
+        # 可得天花板：逃頂 derivatives30+technical25+F&G10=65；抄底 cycle25+deriv20+tech20+F&G10=75
         return BitcoinMonitor(
             symbol=info["binance"], coin_symbol=info["coin"], is_btc=False,
-            top_cap=68, low_cap=72, oi_unit=info["base"], nav=True,
-            title=f"{info['base']} 加密雙向監控 · 逃頂(可得≤68) + 抄底(可得≤72)",
+            top_cap=65, low_cap=75, oi_unit=info["base"], nav=True,
+            title=f"{info['base']} 加密雙向監控 · 逃頂(可得≤65) + 抄底(可得≤75)",
         )
     return UniversalMonitor(info)                   # 股票：台股含籌碼逃頂，美股/海外股僅通用軸
 
@@ -722,7 +726,7 @@ def main():
             continue
         kind_label = KIND_LABEL.get(info["kind"], info["kind"])
         if info["is_btc"]:
-            label = "BTC 完整雙向雷達（逃頂五維＋抄底六維）"
+            label = "BTC 完整雙向雷達（逃頂五維＋抄底五維）"
         elif info["kind"] == "crypto":
             label = f"{info['base']} 加密雙向雷達（逃頂/抄底，停用 BTC 專屬維度）"
         elif info["kind"] == "tw_stock":

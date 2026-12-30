@@ -61,6 +61,7 @@ def fetch_total_oi(price: float = None) -> dict:
     """
     抓 U本位 + 幣本位加總 OI（顆 BTC）。沿用 BTC_WATCH.py 算法。
     回傳 {oi_btc, oi_usd, price, u_oi, coin_oi_btc}；失敗欄位為 None。
+    U 本位、幣本位缺任一邊（或沒有現價可換算）→ 總量回 None，不拿單邊當總量。
     """
     out = {"oi_btc": None, "oi_usd": None, "price": price,
            "u_oi": None, "coin_oi_btc": None}
@@ -85,8 +86,8 @@ def fetch_total_oi(price: float = None) -> dict:
 
         out["u_oi"] = u_oi
         out["coin_oi_btc"] = coin_btc
-        if u_oi is not None:
-            total = u_oi + (coin_btc or 0.0)
+        if u_oi is not None and coin_btc is not None:
+            total = u_oi + coin_btc
             out["oi_btc"] = total
             if price:
                 out["oi_usd"] = total * price
@@ -168,12 +169,12 @@ def backfill_oi_history(days: int = 30) -> int:
 
     filled = 0
     for d, u_oi in u_by.items():
-        if d in existing or d == today:
+        if d in existing or d == today or d not in c_by:   # 幣本位缺這天 → 留空，不拿單邊當總量
             continue
         # 當天已有快照（只是 OI 空）→ 只補 OI，價格／資費／BTC.D 保留
         store[d] = {"price": None, "oi_usd": None, "funding_rate": None, "btc_dominance": None,
                     **(store.get(d) or {}),
-                    "oi_btc": u_oi + c_by.get(d, 0.0), "source": "backfill", "ts": time.time()}
+                    "oi_btc": u_oi + c_by[d], "source": "backfill", "ts": time.time()}
         filled += 1
     if filled:
         _save(store)

@@ -52,7 +52,7 @@ CUSTOM_CSS = """
         text-align: center;
     }
 
-    /* 行動裝置/窄幅可讀性：5-6 欄（速覽、逃頂五維、抄底六維）在中等寬度會擠壓截斷。
+    /* 行動裝置/窄幅可讀性：5-6 欄（速覽、逃頂五維、抄底五維）在中等寬度會擠壓截斷。
        Streamlit 超窄屏會自動堆疊，這裡補中間區間：允許欄位換行 + 縮小數值字級。 */
     @media (max-width: 880px) {
         div[data-testid="stHorizontalBlock"] { flex-wrap: wrap; }

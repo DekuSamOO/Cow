@@ -77,13 +77,13 @@ TOP_LEVEL_NEUTRAL = 25   # ⚪ 中性   # 視窗內都沒越過基準 → 標示
 #      TRAIN 由 +0.105 改善到 -0.124，但 **HOLDOUT -0.126 未優於現行 -0.133 → 事前判準 H2 未過，否決落地**。
 #    → **配重維持現狀**。改動前務必先讀 `Github\Cow\歷程\20260826findings_雙向雷達體制診斷.md`，
 #      別再重跑同一個假說（holdout 驗收次數已用掉一次）。
-# Layer A 五維權重（各維最高分；理論總和 106，compute_escape_top_score clamp 到 100）
+# Layer A 五維權重（各維最高分；理論總和 103，compute_escape_top_score clamp 到 100）
 WEIGHTS = {
     "derivatives": 30,   # 一、合約過熱（資金費率 20 + OI 10）
     "technical":   25,   # 二、技術衰竭（頂背離 18 + RSI 超買 7）
     "onchain":     26,   # 三、鏈上派發（ETF 連續流出 12 + SOPR 8 + MVRV-Z 6，見下方 2026-07 驗證）
     "sentiment":   15,   # 四、情緒過熱（F&G 10 + BTC.D 輪動 5）
-    "macro":       10,   # 五、總經逆風（通膨/就業 hawkish + 事件臨近）
+    "macro":        7,   # 五、總經逆風（通膨/就業 hawkish；事件臨近只提示波動、不計分）
 }
 
 # 權重未經回測擬合的維度（歷史資料不足；介面需標示）— onchain 內 ETF/SOPR（頂側）仍未擬合，
@@ -309,7 +309,8 @@ def macro_missing_text(macro) -> str:
 
 def _score_macro(macro) -> dict:
     """
-    總經逆風（max 10）= 通膨/就業 hawkish(7) + 事件臨近(3)。
+    總經逆風（max 7）= 通膨/就業 hawkish。
+    事件臨近沒有方向（同一天逃頂、抄底會一起加分），只在文字提示可能放大波動、不計分。
     macro dict（皆選填）：
       cpi_hot / pce_hot : bool  通膨升溫（高於前期）
       jobs_strong       : bool  就業強勁（升息傾向）
@@ -318,7 +319,7 @@ def _score_macro(macro) -> dict:
     """
     if not macro:
         return {"value": "—", "score": 0, "max": WEIGHTS["macro"],
-                "label": "總經 ⚪ 無資料", "note": "通膨/就業 hawkish + 事件臨近（Notion 行事曆）",
+                "label": "總經 ⚪ 無資料", "note": "通膨/就業 hawkish（事件臨近只提示）",
                 "sub": {}}
     h_s = 0
     bits = []
@@ -329,19 +330,15 @@ def _score_macro(macro) -> dict:
     h_s = min(h_s, 7)
 
     ev = macro.get("event_within_days")
-    if ev is not None and ev <= 1:   e_s, ev_lbl = 3, "重大數據 ≤1日"
-    elif ev is not None and ev <= 3: e_s, ev_lbl = 2, "重大數據 ≤3日"
-    elif ev is not None and ev <= 7: e_s, ev_lbl = 1, "重大數據 ≤7日"
-    else:                            e_s, ev_lbl = 0, "無臨近事件"
-    if e_s: bits.append(ev_lbl)
+    ev_lbl = f"{ev} 日內有重大數據，波動可能放大（不計分）" if ev is not None and ev <= 7 else ""
 
     return {
         "value": "｜".join(bits) if bits else "中性",
-        "score": h_s + e_s, "max": WEIGHTS["macro"],
-        "label": (("總經 🟠 " + "、".join(bits)) if bits else "總經 ⚪ 中性") + macro_missing_text(macro),
-        "note": "通膨/就業 hawkish + 事件臨近（Notion 行事曆）",
-        "sub": {"hawkish_score": h_s, "event_score": e_s,
-                "event_within_days": ev},
+        "score": h_s, "max": WEIGHTS["macro"],
+        "label": ("；".join(x for x in (("總經 🟠 " + "、".join(bits)) if bits else "總經 ⚪ 中性", ev_lbl) if x)
+                  + macro_missing_text(macro)),
+        "note": "通膨/就業 hawkish（事件臨近只提示）",
+        "sub": {"hawkish_score": h_s, "event_within_days": ev},
     }
 
 
@@ -393,7 +390,7 @@ def escape_top_meta(score: int) -> Tuple[str, str, str]:
        `core/action_ensemble` 直接 import TOP_LEVEL_HOT／WARM 決定行動建議與倉位區間
        → 改門檻＝改推播頻率與行動建議，要一起評估。
     ⚠️ 校準口徑揭露：重放時 `btc_d_trend=None, macro=None`（本機無這兩維的長史），
-       但 LINE 推播路徑**真的會餵**（BTC.D 最多 5 分 + macro 最多 10 分）。
+       但 LINE 推播路徑**真的會餵**（BTC.D 最多 5 分 + macro 最多 7 分）。
        → 生產分數會系統性高於重放，實際觸發頻率**高於**此處標示的稀有度。
        敏感度：若生產常態多 +8 分，`>=45` 的實際比例約 4.4%（非 2.05%）。
     """

@@ -82,6 +82,21 @@ def avg_vol(df, window: int = 20) -> Optional[float]:
     return v if v > 0 else None
 
 
+def bars_through(df, as_of):
+    """日線截到資料日 as_of（含；"YYYYMMDD" 或 ISO 日期）為止。
+
+    台股籌碼常比日線晚一天（收盤後到晚間出表前、回測的「籌碼用前一日」口徑），「法人買賣超／均量」
+    的分子分母必須同一天，否則是拿昨天的買賣超除以含今天的均量。
+    index 須為無時區日期（fetch_ohlc 口徑）。沒給 as_of、index 不是日期、或截完是空的 → 原樣回傳。"""
+    if df is None or not as_of or not isinstance(getattr(df, "index", None), pd.DatetimeIndex):
+        return df
+    end = pd.to_datetime(str(as_of), errors="coerce")
+    if pd.isna(end):
+        return df
+    n = int(df.index.searchsorted(end.normalize() + pd.Timedelta(days=1)))
+    return df.iloc[:n] if n else df
+
+
 def _vol_ratio(df: pd.DataFrame, short: int, long: int) -> Optional[float]:
     """近 short 日均量 / 近 long 日均量。資料不足或均量為 0 回 None。"""
     if df is None or "volume" not in getattr(df, "columns", []) or len(df) < long:

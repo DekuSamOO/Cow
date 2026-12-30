@@ -67,8 +67,9 @@ def load_stock(con, sid):
     df = calculate_technical_indicators(df)
     # 融資餘額日變化率（%）——與 service.tw_chip 的 fin_chg_pct 同義
     mb = q["Margin_Balance"].reindex(df.index)
-    fin_chg = (mb / mb.shift(1) - 1) * 100
-    inst = q["Total_Inst_BuySell"].reindex(df.index)
+    # 融資與法人當晚才公布：T 日收盤只看得到 T-1（2026-12-30 起；均量由 chip["as_of"] 對齊同一天）
+    fin_chg = ((mb / mb.shift(1) - 1) * 100).shift(1)
+    inst = q["Total_Inst_BuySell"].reindex(df.index).shift(1)
     pe, pb = q["PE"].reindex(df.index), q["PB"].reindex(df.index)
     # TDCC：週資料 → PiT 前向填補（只用 <= 當日者）
     t = pd.read_sql("select Date, major_pct, retail_pct from tdcc_holding where Stock_ID=?"
@@ -98,6 +99,7 @@ def replay(df, fin_chg, inst, pe, pb, tdcc):
             "tdcc": ({"major_pct": None if pd.isna(tdcc["major_pct"].iloc[i]) else float(tdcc["major_pct"].iloc[i]),
                       "retail_pct": None if pd.isna(tdcc["retail_pct"].iloc[i]) else float(tdcc["retail_pct"].iloc[i])}
                      if not pd.isna(tdcc["retail_pct"].iloc[i]) else None),
+            "as_of": str(df.index[i - 1].date()),
         }
         rows.append((d,
                      compute_relative_high_tw(row, sub, chip=chip)[0],

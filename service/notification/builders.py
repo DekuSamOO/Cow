@@ -191,7 +191,7 @@ def _low_color(score: int) -> str:
 _ESCAPE_DIM_NAMES = {"derivatives": "合約過熱", "technical": "技術衰竭", "onchain": "鏈上派發",
                      "sentiment": "情緒過熱", "macro": "總經逆風"}
 _LOW_DIM_NAMES = {"cycle": "長週期深跌", "derivatives": "合約超冷", "technical": "技術回穩",
-                  "sentiment": "情緒恐慌", "onchain": "鏈上吸籌", "macro": "總經順風"}
+                  "sentiment": "情緒恐慌", "onchain": "鏈上吸籌"}
 
 
 def _dominant_dim(signals, names) -> str:

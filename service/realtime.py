@@ -59,6 +59,7 @@ def fetch_realtime_data() -> RealtimeData:
     返回: RealtimeData
     """
     data = RealtimeData()
+    u_oi = coin_contracts = None
 
     # 建立偽裝的 Headers，避免被幣安等 API 的反爬蟲機制 (WAF) 阻擋
     headers = {
@@ -100,35 +101,15 @@ def fetch_realtime_data() -> RealtimeData:
                 headers=headers  # 加入偽裝 Header
             )
             if r_oi.status_code == 200:
-                current_oi = float(r_oi.json()['openInterest'])   # U本位 (BTC)
+                u_oi = float(r_oi.json()['openInterest'])   # U本位 (BTC)
 
-                # 加總幣本位 (COIN-M BTCUSD_PERP，張數×$100/價)，與 service/market_snapshot
-                # 同源算法，得 Binance BTC 永續總 OI（已對 CoinGecko derivatives 交叉驗證）
-                try:
-                    r_coin = safe_get(
-                        "https://dapi.binance.com/dapi/v1/openInterest?symbol=BTCUSD_PERP",
-                        timeout=5, verify=SSL_VERIFY, headers=headers
-                    )
-                    if r_coin.status_code == 200 and data.price:
-                        contracts = float(r_coin.json()['openInterest'])
-                        current_oi += (contracts * 100) / data.price
-                except Exception as e:
-                    logger.warning(f"COIN-M OI fetch error: {e}")
-
-                data.open_interest = current_oi
-
-                # 以美元計算（顆數 × 現價），單位：億 USD
-                if data.price:
-                    data.open_interest_usd = (current_oi * data.price) / 1e8
-
-                # 計算 60s 變化率
-                try:
-                    prev_oi = st.session_state.get('_prev_oi', None)
-                    if prev_oi is not None and prev_oi > 0:
-                        data.oi_change_pct = (current_oi / prev_oi - 1) * 100
-                    st.session_state['_prev_oi'] = current_oi
-                except Exception:
-                    pass
+            # 幣本位 (COIN-M BTCUSD_PERP)：先記張數，等現價備援都跑完再換算（見下方 1d）
+            r_coin = safe_get(
+                "https://dapi.binance.com/dapi/v1/openInterest?symbol=BTCUSD_PERP",
+                timeout=5, verify=SSL_VERIFY, headers=headers
+            )
+            if r_coin.status_code == 200:
+                coin_contracts = float(r_coin.json()['openInterest'])
 
         except Exception as e:
             logger.warning(f"Binance futures direct API error (OI/funding): {e}")
@@ -207,6 +188,21 @@ def fetch_realtime_data() -> RealtimeData:
         except Exception as e:
             logger.warning(f"Local DB price error: {e}")
 
+    # 1d. 總未平倉量＝U 本位＋幣本位（張數×$100/價），與 service/market_snapshot 同源算法
+    # （已對 CoinGecko derivatives 交叉驗證）。缺任一邊或沒有現價 → 留 None，不拿單邊當總量。
+    if u_oi is not None and coin_contracts is not None and data.price:
+        current_oi = u_oi + (coin_contracts * 100) / data.price
+        data.open_interest = current_oi
+        data.open_interest_usd = (current_oi * data.price) / 1e8   # 億 USD
+        # 計算 60s 變化率
+        try:
+            prev_oi = st.session_state.get('_prev_oi', None)
+            if prev_oi is not None and prev_oi > 0:
+                data.oi_change_pct = (current_oi / prev_oi - 1) * 100
+            st.session_state['_prev_oi'] = current_oi
+        except Exception:
+            pass
+
     # 2. DeFiLlama
     try:
         r = safe_get(
@@ -229,10 +225,10 @@ def fetch_realtime_data() -> RealtimeData:
             headers=headers
         )
         if r2.status_code == 200:
+            # 全部美元穩定幣加總，與歷史圖（stablecoincharts/all 的 peggedUSD）同一個母體
             total = sum(
-                s.get('circulating', {}).get('peggedUSD', 0)
+                (s.get('circulating') or {}).get('peggedUSD') or 0
                 for s in r2.json().get('peggedAssets', [])
-                if s['symbol'] in ['USDT', 'USDC', 'DAI', 'FDUSD', 'USDD']
             )
             data.stablecoin_mcap = total / 1e9
 

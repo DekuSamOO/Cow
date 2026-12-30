@@ -15,7 +15,7 @@ logging.getLogger("streamlit").setLevel(logging.ERROR)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 單一真實來源：import 同 repo 的相對高點/相對底部評分（正本即在 Cow 根目錄）
-#   逃頂五維（relative_high）+ 抄底六維（relative_low）+ 動態地板（bottom_floors）
+#   逃頂五維（relative_high）+ 抄底五維（relative_low）+ 動態地板（bottom_floors）
 #   的閾值與評分邏輯只存在 Cow core 一份，Cow 一改這裡立即吃到，杜絕兩邊漂移。
 #   路徑取自本檔案所在目錄（換機/搬資料夾不需改碼）；
 #   ImportError fallback：環境缺套件時退化為極簡模式（僅價格/資金費率/OI，無評分）。
@@ -39,7 +39,7 @@ try:
     from core.action_ensemble import compute_composite_action, CRYPTO_ACTION_NOTES
     _COW_OK = True
 except Exception as _e:  # noqa: BLE001
-    print(f"[警告] 無法 import Cow core（{_e}）→ 退化為極簡模式（無六維評分）。")
+    print(f"[警告] 無法 import Cow core（{_e}）→ 退化為極簡模式（無逃頂／抄底評分）。")
 
     def annualize_funding(rate_8h_pct):
         return None if rate_8h_pct is None else rate_8h_pct * 3 * 365
@@ -63,23 +63,20 @@ from core.term_ui import (         # noqa: E402,F401
 
 
 class BitcoinMonitor:
-    """BTC 雙向監控儀表板：逃頂五維（relative_high）+ 抄底六維（relative_low）。"""
+    """BTC 雙向監控儀表板：逃頂五維（relative_high）+ 抄底五維（relative_low）。"""
 
     FALLBACK_SUPPORT = 54000   # 動態地板算不出時的靜態防線（2026/5 的 0.618 值）
     DAILY_REFRESH_SEC = 3600   # 日線/地板/外部維度刷新間隔（即時項仍每 60s）
     KLINE_DAYS = 30            # 右側 K 線側欄天數（每日固定佔 1 字元寬欄位）
 
     # 可得天花板（純幣安 + F&G + 本地快取 ETF/SOPR/BTC.D + 本地總經事件行事曆）。
-    # 唯一缺項：macro 的通膨/就業 dovish/hawkish flags（FRED 被公司網路封鎖，macro 僅拿得到
-    # 事件臨近 3 分，非滿分 10）。⚠️ 不能再用「100-7」這種捷徑算：2026-07 onchain 併入
-    # MVRV-Z 後單維已超編（20→26／10→16），WEIGHTS 原始總和變成 106，full-macro 情境會被
-    # compute_escape_top_score/compute_relative_low_score 的 clamp(100) 蓋掉多出的 6 分，
-    # 「缺 FRED」實際只再少那超編之外的 1 分，不是少 7 分——必須逐維直接加總才準：
-    TOP_CAP = 99               # derivatives30 + technical25 + onchain26(含MVRV-Z) + sentiment15 + macro事件3
-    LOW_CAP = 99               # cycle25 + derivatives20 + technical20 + sentiment15 + onchain16(含MVRV-Z) + macro事件3
+    # 逃頂的 macro 只剩通膨/就業 hawkish 7 分，要 FRED（公司網路被擋）→ 這裡拿不到；事件臨近只提示不計分。
+    # 逐維直接加總，不要用「100 減」的捷徑（單維超編時會被 clamp 蓋掉）：
+    TOP_CAP = 96               # derivatives30 + technical25 + onchain26(含MVRV-Z) + sentiment15
+    LOW_CAP = 96               # cycle25 + derivatives20 + technical20 + sentiment15 + onchain16(含MVRV-Z)
 
     def __init__(self, symbol="BTCUSDT", coin_symbol="BTCUSD_PERP", is_btc=True,
-                 top_cap=99, low_cap=99, title=None, oi_unit="BTC", nav=False):
+                 top_cap=96, low_cap=96, title=None, oi_unit="BTC", nav=False):
         self.fapi_url = "https://fapi.binance.com/fapi/v1"
         self.fdata_url = "https://fapi.binance.com/futures/data"
         self.symbol = symbol
@@ -87,7 +84,7 @@ class BitcoinMonitor:
         self.is_btc = is_btc             # False=非 BTC 幣對：停用 ETF/SOPR/BTC.D/四季論/礦工/冪律
         self.TOP_CAP = top_cap           # 實例級可得天花板（覆蓋下方 class 預設）
         self.LOW_CAP = low_cap
-        self.title = title or "BTC 雙向監控儀表板 · 逃頂五維 + 抄底六維"
+        self.title = title or "BTC 雙向監控儀表板 · 逃頂五維 + 抄底五維"
         self.oi_unit = oi_unit           # 總持倉量單位標籤（BTC / ETH / SOL…）
         self.nav = nav                   # True=由 watcher 進入 → 儀表板內可按鍵回上層/結束
 
@@ -347,7 +344,7 @@ class BitcoinMonitor:
         ETF / SOPR / BTC.D / macro 外部維度（隨日線每小時刷新一次，避免 60s 迴圈與 bitcoin-data 限流）。
         全 best-effort：抓不到的維度回 None → 評分自動灰燈、不 crash。皆為本地快取或輕量單點，
         **不打被公司網路封鎖的 FRED**（macro 僅取本地事件行事曆 event_within_days；
-        通膨/就業 dovish/hawkish flags 需 FRED → 略，故 cap=99 而非 100，見 TOP_CAP/LOW_CAP 註解）。
+        通膨/就業 dovish/hawkish flags 需 FRED → 略，故 cap=96，見 TOP_CAP/LOW_CAP 註解）。
         dashboard `_gather_radar_externals` 的精簡鏡像（同 service 單一來源）。
         """
         ext = {"etf": None, "sopr": None, "btcd": None, "macro": None,
@@ -549,7 +546,7 @@ class BitcoinMonitor:
         _, top_rows = _panel(top, escape_top_meta, self.TOP_CAP, "逃頂訊號（出貨）",
                              ("derivatives", "technical", "onchain", "sentiment", "macro"))
         _, low_rows = _panel(low, relative_low_meta, self.LOW_CAP, "抄底訊號（進場）",
-                             ("cycle", "derivatives", "technical", "sentiment", "onchain", "macro"))
+                             ("cycle", "derivatives", "technical", "sentiment", "onchain"))
         _, trend_rows = _panel_trend(trend, "趨勢方向（順勢）",
                                      ("ma_structure", "macd", "slope", "adx"))
 
@@ -624,7 +621,7 @@ class BitcoinMonitor:
         print(f"  OI 1h變化 {'—' if ch is None else f'{ch:+.2f}%'} | "
               f"資金費率 {'—' if funding is None else f'{funding:.4f}%/8h'} "
               f"{'' if ann is None else f'(年化 {ann:.0f}%)'}")
-        print("  （Cow core 不可用，無六維評分）")
+        print("  （Cow core 不可用，無逃頂／抄底評分）")
 
     # ── 主迴圈 ────────────────────────────────────────────────────────────────
     def run(self):

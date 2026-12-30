@@ -48,7 +48,7 @@ _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.join(
 
 from core.indicators import calculate_technical_indicators          # noqa: E402
 from core.momentum import momentum_ref_rows, time_series_momentum   # noqa: E402
-from core.relative_high_tw import (compute_relative_high_tw,        # noqa: E402
+from core.relative_high_tw import (compute_relative_high_tw, reachable_max_tw,   # noqa: E402
                                    relative_high_tw_meta, vol_snapshot)
 from core.relative_universal import midrank_pctile                  # noqa: E402
 from core.trend_direction import compute_trend_score, trend_meta    # noqa: E402
@@ -388,7 +388,7 @@ def profile(raw_symbol: str) -> dict:
         out["tw_market"] = market
         h = compute_relative_high_tw(row, ind, chip=chip)
         out["radar"] = {
-            "high": {"score": h[0], "label": relative_high_tw_meta(h[0])[0],
+            "high": {"score": h[0], "reachable_max": reachable_max_tw(h[1]), "label": relative_high_tw_meta(h[0])[0],
                      "dims": _dims(h[1])},
             # 抄底 2026-12-25 撤下：四維全無訊號（總分 AUC 0.486，見 core/relative_low_tw 檔頭）。
             # 保留 key 給 None，--json 消費端才分得出「撤下」與「漏抓」。
@@ -648,7 +648,9 @@ def render(p: dict) -> str:
         if p["radar"].get("coverage_note"):
             L.append(f"- {p['radar']['coverage_note']}")
         r = p["radar"]["high"]
-        L.append(f"- **逃頂 {r['score']}/100　{r['label']}**")
+        cap = r.get("reachable_max", 100)
+        cap = f"（缺資料，可得≤{cap}）" if cap < 100 else ""
+        L.append(f"- **逃頂 {r['score']}/100{cap}　{r['label']}**")
         for k, v in r["dims"].items():
             L.append(f"  - {k}：{v['score']}/{v['max']} {v['label']}")
         L.append(f"- {p['radar']['low_note']}")

@@ -554,3 +554,25 @@ def test_tw_low_radar_not_shown_and_not_in_action(monkeypatch):
     assert "抄底  " not in text and "抄底訊號" not in text
     assert "回踩加倉" not in text and "順勢持有" in text
     assert "抄底分數已撤下" in text
+
+
+def test_tw_panel_shows_reachable_max_and_uses_institution_day(monkeypatch):
+    """虧損股沒有本益比 → 標可得上限；法人單獨沿用舊的一天 → 均量跟著截到那一天。"""
+    m = UniversalMonitor(dict(_INFO_TW))
+    df = _ohlcv()
+    df["RSI_14"] = 50.0
+    day = df.index[-3].strftime("%Y%m%d")
+    m._chip = {"valuation": {"pe": None, "pb": 2.5}, "margin": {"fin_chg_pct": 0.0},
+               "institutional": {"total_net": -10}, "tdcc": {"retail_pct": 10.0}, "as_of": "20991231"}
+    m._chip_dates = {"institutional": day}
+    seen = {}
+    real = watcher.compute_relative_high_tw
+
+    def spy(*a, **k):
+        seen.update(k["chip"])
+        return real(*a, **k)
+    monkeypatch.setattr(watcher, "compute_relative_high_tw", spy)
+    text = chr(10).join(_render(m, df, monkeypatch, {"price": 100.0, "ts": time.time()}))
+    assert "可得≤92" in text and seen["inst_as_of"] == day
+    m._chip["valuation"]["pe"] = 20.0
+    assert "可得≤" not in chr(10).join(_render(m, df, monkeypatch, {"price": 100.0, "ts": time.time()}))

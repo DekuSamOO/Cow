@@ -500,7 +500,38 @@ def get_tdcc(symbol: str, date_str: str = None, max_back_weeks: int = 4) -> dict
     return None
 
 
-def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 7) -> dict:
+# 估值/融資/法人三檔的探測端點（探測即預熱 _fetch_market_file 快取，採用日不重抓）。
+_PROBES = (("afterTrading/BWIBBU_d", "ALL"),
+           ("marginTrading/MI_MARGN", "STOCK"),
+           ("fund/T86", "ALLBUT0999"))
+# 上櫃三檔（參數同 _get_*_tpex）：判斷櫃買當天出表了沒，要看整個市場檔，不能看單一個股
+# ——法人檔只列當天有法人進出的股票，冷門股不在表內是常態。
+_TPEX_FILES = (("www/zh-tw/afterTrading/peQryDate", {}),
+               ("www/zh-tw/margin/balance", {}),
+               ("www/zh-tw/insti/dailyTrade", {"type": "Daily"}))
+_PROBE_MAX_FAILS = 7      # 連線失敗最多試幾天：斷線時不因回看變長而卡更久
+
+
+def _latest_published(d: datetime.date, lookback: int):
+    """從 d 往前（含 d）找最近一個三檔都已公布的交易日，回 YYYYMMDD；找不到回 None。"""
+    fails = 0
+    for _ in range(max(1, lookback)):
+        ds = d.strftime("%Y%m%d")
+        for ep, st in _PROBES:
+            if not _fetch_market_file(ep, {"date": ds, "selectType": st, "response": "json"}):
+                # 快取沒有新鮮的一筆＝連線失敗（「當天沒有檔」會快取成空的）
+                hit = _cache.get((_TWSE, ep, ds))
+                fails += not hit or time.time() - hit[0] >= _CACHE_TTL
+                break
+        else:
+            return ds
+        if fails >= _PROBE_MAX_FAILS:
+            return None
+        d -= datetime.timedelta(days=1)
+    return None
+
+
+def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 15) -> dict:
     """
     一次取齊四源（每源獨立 best-effort，抓不到的為 None）。回傳
     {margin, institutional, valuation, tdcc, as_of}，供台股逃頂/抄底評分注入。
@@ -508,28 +539,37 @@ def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 7) -> dict:
     ⚠️ TWSE 日檔為 EOD 公布：呼叫端常傳「今日」（Yahoo 最後日線可能是盤中/未收的今天），
     但今日 EOD 檔尚未出 → 會整片 None。故從 date 往前找「最近有公布的交易日」（最多 lookback 天，
     跳過週末/未公布日），三個日檔（融資/法人/估值）對齊同一 as_of 日。TDCC 為週資料另解。
+    lookback 15 天：春節休市可到 10 天以上，開紅盤當天要找得到封關日。
+    上櫃股：TWSE 已出、TPEx 還沒出的時段，三檔改用前一個交易日（仍對齊同一天）。
     """
     # 探「最近三日檔（估值+融資+法人）都已公布」的交易日 → 再抓三源（探測時已快取，無重抓）。
     # 為何要三檔齊備：三檔公布時間不同步（實測今日 BWIBBU/T86 已出但 MI_MARGN 未出），
     # 若只探 BWIBBU 會把 as_of 鎖在今天 → 融資整片 None。要求三檔皆非空才採用，否則往前一天。
     # 避免一次猛打多源×多日撞 TWSE 限流（端午等連假/今日未收時尤需 walk back）。
-    # 估值/融資/法人三檔的探測端點（探測即預熱 _fetch_market_file 快取，採用日不重抓）。
-    _probes = (("afterTrading/BWIBBU_d", "ALL"),
-               ("marginTrading/MI_MARGN", "STOCK"),
-               ("fund/T86", "ALLBUT0999"))
+    def _daily(day):
+        return {"margin": get_margin(symbol, day),
+                "institutional": get_institutional(symbol, day),
+                "valuation": get_valuation(symbol, day)}
+
+    def _n(b):
+        return sum(v is not None for v in b.values())
+
     d = datetime.datetime.strptime(date_yyyymmdd, "%Y%m%d").date()
-    as_of = date_yyyymmdd
-    for _ in range(max(1, lookback)):
-        ds = d.strftime("%Y%m%d")
-        if all(_fetch_market_file(ep, {"date": ds, "selectType": st, "response": "json"})
-               for ep, st in _probes):
-            as_of = ds
-            break
-        d -= datetime.timedelta(days=1)
-    return {"margin": get_margin(symbol, as_of),
-            "institutional": get_institutional(symbol, as_of),
-            "valuation": get_valuation(symbol, as_of),
-            "tdcc": get_tdcc(symbol), "as_of": as_of}
+    found = _latest_published(d, lookback)
+    as_of = found or date_yyyymmdd
+    daily = _daily(as_of)
+    listed = found and any(
+        symbol in _fetch_market_file(ep, {"date": as_of, "selectType": st, "response": "json"})
+        for ep, st in _PROBES)
+    if found and not listed and _n(daily) < 3 and not all(      # 不在上市檔＝上櫃股，且 TPEx 還沒出齊
+            _fetch_market_file(ep, {"date": _tpex_date(as_of), **extra, "response": "json"}, base=_TPEX)
+            for ep, extra in _TPEX_FILES):
+        prev = _latest_published(
+            datetime.datetime.strptime(as_of, "%Y%m%d").date() - datetime.timedelta(days=1), lookback)
+        older = _daily(prev) if prev else {}
+        if _n(older) > _n(daily):
+            as_of, daily = prev, older
+    return {**daily, "tdcc": get_tdcc(symbol), "as_of": as_of}
 
 
 # ── 大盤（上市）融資維持率：watcher 台股面板「僅顯示、不計分」 ─────────────────────
@@ -555,7 +595,7 @@ def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 7) -> dict:
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MMR_SEED_PATH = os.path.join(_ROOT, "db", "tw_margin_ratio_seed.csv")
 MMR_LIVE_PATH = os.path.join(_ROOT, "data", "tw_margin_ratio_live.csv")
-_MMR_PCTILE_WINDOW = 252   # 近一年交易日
+_MMR_PCTILE_DAYS = 365     # 近一年（日曆天；用筆數算的話，漏記的日子會把母體拉到一年以上）
 _MMR_PCTILE_MIN = 120      # 歷史不足半年不給百分位（避免短母體分位，同 rules No.18 精神）
 _mmr_cache: dict = {}      # {(as_of, seed, live): 結果}；同一交易日只算一次（見 get_market_margin_ratio）
 
@@ -654,7 +694,7 @@ def get_market_margin_ratio(as_of_yyyymmdd: str, seed_path: str = None, live_pat
     """watcher 顯示用：{as_of, ratio, prev, prev_date, pctile, n_hist, n_stock}；當日算不出回 None。
 
     as_of 傳 `get_chip_bundle` 的 as_of（已 walk-back 到 MI_MARGN 有公布的交易日）。
-    prev＝歷史中嚴格早於 as_of 的最後一筆；pctile＝as_of（含）往前 252 筆中 ≤ 當日值的比例。"""
+    prev＝歷史中嚴格早於 as_of 的最後一筆；pctile＝as_of（含）往前一年的紀錄中 ≤ 當日值的比例。"""
     seed_path = seed_path or MMR_SEED_PATH
     live_path = live_path or MMR_LIVE_PATH
     # 同一交易日只算一次：as_of 已是盤後公布的日子，官方檔不會再變；watcher 每小時刷新籌碼時
@@ -677,7 +717,8 @@ def get_market_margin_ratio(as_of_yyyymmdd: str, seed_path: str = None, live_pat
     hist = {**seed, **live, d_iso: ratio}   # 同日以本次官方原始資料為準
     dates = sorted(k for k in hist if k <= d_iso)
     prev_date = dates[-2] if len(dates) >= 2 else None
-    win = [hist[k] for k in dates[-_MMR_PCTILE_WINDOW:]]
+    since = (datetime.date.fromisoformat(d_iso) - datetime.timedelta(days=_MMR_PCTILE_DAYS)).isoformat()
+    win = [hist[k] for k in dates if k > since]
     pctile = (sum(1 for v in win if v <= ratio) / len(win) * 100) if len(win) >= _MMR_PCTILE_MIN else None
     out = {"as_of": d_iso, "ratio": ratio, "prev": hist[prev_date] if prev_date else None,
            "prev_date": prev_date, "pctile": pctile, "n_hist": len(win), "n_stock": n_stock}
