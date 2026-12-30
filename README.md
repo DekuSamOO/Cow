@@ -1,4 +1,4 @@
-# Cow — 比特幣投資戰情室 v3.91
+# Cow — 比特幣投資戰情室 v3.92
 
 > **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
@@ -208,6 +208,7 @@ tests/
   test_macro_flags.py         build_macro_flags：FRED 缺值不給分並標示缺項，真值計分不變
   test_macro_events.py        service/macro_events.get_next_macro_event 單元測試
   test_momentum.py            core/momentum.time_series_momentum 單元測試
+  test_html_score_parity.py   `docs/cow-charts.html` 與 `core/` 評分逐維對拍（以 html_parity_runner.js 執行 HTML 原碼，需 node）
   test_atr_risk.py            BTC_WATCH._atr_risk_rows re-export 煙霧測試（完整行為見 tests/core/test_risk.py）
   test_ohlc_universal.py      ohlc_universal 的 live_quote_freshness／_is_tw_trading_hours／is_daily_bar_forming／resolve_live_volume（台股/美股盤中判定分流）
   test_ohlc_universal_cache.py ohlc_universal 效率測試（W-3 resolved symbol 快取／W-6 Session 單例，不打網路）
@@ -524,6 +525,10 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 
 ## 版本紀錄
 
+### v3.92 (2026-12-30)
+- **fix(html)**: `docs/cow-charts.html` 的 EMA／RSI／ATR／ADX／MACD 訊號線起算方式改成與 Python 端（pandas-ta）相同，四捨五入改用同一種規則；原本歷史短或分數剛好落在 .5 時，兩邊會不同分。
+- **test**: 新增 `tests/test_html_score_parity.py`（以 `tests/html_parity_runner.js` 執行 HTML 原碼），同一批輸入逐維比對 Python 與 HTML 的分數；任一邊改動使分數不同就轉紅（不影響分數的改動、HTML 沒有的功能測不到）。需要 node，沒有時 skip。
+
 ### v3.91 (2026-12-28)
 - **fix(collector)**: 每日收集器推送 GitHub 失敗時改回結束碼 1（舊版印「Push 全部失敗」後仍回 0，工作排程器與夜間健檢都看不出來；2026-12-26 實際發生）。K 線與快照照常寫進本機，只有「沒上雲」這件事會被報出來。
 
@@ -663,7 +668,7 @@ v3.84 審查另外找到的三個問題。評分權重與買進條件都沒改�
 
 - **feat(docs)**: 純前端單檔（約 1,290 行），canvas 自繪、不依賴 CDN；資料由瀏覽器直抓公開 API——台股 FinMind（日線約 3 年＋法人／融資融券／PE·PB 約 2 年）、加密 OKX（日線最多 1,500 根、資金費率、OI）＋alternative.me 恐懼貪婪、美股 Yahoo chart（無 CORS 標頭，依序試直連與 allorigins／corsproxy.io／codetabs 三個公開代理）。抓不到的圖留空並寫出原因，不編造。
 - **feat(docs)**: 主圖把 K 線相關序列疊在同一張圖（不分子圖）：左軸價格，逃頂／抄底分 0–100 與其他序列各自正規化後共用右軸；11 個圖層勾選開關（依市場停用不適用的層）＋1M／3M／6M／1Y／全部快選與自訂起訖日。另有週／月位置區間卡與逃頂／抄底多維雷達卡；歷史逃頂／抄底分逐日重算最近 560 根。
-- **評分口徑**：台股逃頂七維／抄底四維、加密逃頂五維／抄底六維、趨勢方向四維，門檻與權重於 2026-12-13 逐項對照 `core/relative_high.py`、`relative_low.py`、`relative_high_tw.py`、`relative_low_tw.py`、`relative_universal.py`、`divergence.py` 一致。**與 Python 版的已知差異**（①～③都讓 HTML 版偏低；唯一反向是 Python 有 OI 分位時的 OI×Funding 假頂折減，HTML 版沒有 OI 分位所以不折）：①瀏覽器抓不到的維度記 0 分——台股 TDCC 集保、加密 ETF／SOPR／MVRV-Z／BTC.D／總經／OI 分位；②**抄底側的資費、RSI、恐懼貪婪只用絕對階梯**，Python 是「絕對階梯 ∪ PiT 滾動分位」取大（2026-08-25 重訂），所以本恐慌環境下 HTML 版抄底分會低於 Python；③OKX 資金費率歷史只回約 3 個月（實測 97 天），更早日期的歷史逃頂／抄底分不含資費子項。
+- **評分口徑**：台股逃頂七維／抄底四維、加密逃頂五維／抄底六維、趨勢方向四維，門檻與權重於 2026-12-13 逐項對照 `core/relative_high.py`、`relative_low.py`、`relative_high_tw.py`、`relative_low_tw.py`、`relative_universal.py`、`divergence.py` 一致。**與 Python 版的已知差異**（①～③都讓 HTML 版偏低；唯一反向是 Python 有 OI 分位時的 OI×Funding 假頂折減，HTML 版沒有 OI 分位所以不折）：①瀏覽器抓不到的維度記 0 分——台股 TDCC 集保、加密 ETF／SOPR／MVRV-Z／BTC.D／總經／OI 分位；②**抄底側的資費、RSI、恐懼貪婪只用絕對階梯**（2026-12-30 更正：資費不算差異，Python 的資費分位 2026-08-25 起已不計分），Python 是「絕對階梯 ∪ PiT 滾動分位」取大（2026-08-25 重訂），所以本恐慌環境下 HTML 版抄底分會低於 Python；③OKX 資金費率歷史只回約 3 個月（實測 97 天），更早日期的歷史逃頂／抄底分不含資費子項。
 - **驗證**（2026-12-13，公司網路、無頭 Chrome 實跑）：2408（764 根）、BTCUSDT（1,500 根）正常出圖與評分，主圖、位置卡、雷達卡皆有內容；QQQ 直連與三個代理全部 `Failed to fetch`，頁面照設計留空並列出四個失敗原因。Python 程式未改，測試不受影響。
 
 ### v3.76 (2026-12-03)
@@ -2055,4 +2060,4 @@ watcher 面板誠實化：移除已回測無效的 Hash Ribbons 參考訊號、�
 
 ---
 
-**最後更新：2026-12-28（v3.91；本次只對照標題版號與 docs/ 清單，其餘段落未通盤審視）**
+**最後更新：2026-12-30（v3.92；本次只改單檔 HTML 版相關段落，其餘段落未通盤審視）**

@@ -157,13 +157,14 @@ repo 測試抓不到這類壞法——消費者不在 repo 裡。
 
 `docs/cow-charts.html`（2026-12-13 加入）在瀏覽器裡用 JS 重抄了 `relative_high*`／`relative_low*`／
 `trend_direction`／`divergence` 的門檻、權重、分級階梯（瀏覽器不能 import Python，只能抄）。
-**沒有任何測試會因為兩邊不一致而轉紅。**
+**對拍測試**：`tests/test_html_score_parity.py`（2026-12-30）把同一批輸入餵給 Python `core/` 與 HTML 原碼，逐維比分數。
+需要 node；沒有 node 會 skip，**skip 不是通過**。HTML 沒有的功能（下方差異清單）不在比對範圍。
 
 **規則**：改 `WEIGHTS`／`WEIGHTS_*_TW`、任何子項門檻、`*_meta` 分級階梯、背離參數時，同一個改動內
 grep `docs/cow-charts.html` 對應函式（`twHigh`／`cryptoPanels`／`panelMeta`／`trendScore`／`detectDiv`）一起改，
-再用瀏覽器開一次看分數有變。
+跑 `pytest tests/test_html_score_parity.py`，再用瀏覽器開一次看分數有變。
 
-**已知且刻意保留的差異**（README v3.77 有完整說明）：瀏覽器抓不到的維度記 0 分；抄底側資費／RSI／恐懼貪婪
+**已知且刻意保留的差異**（README v3.77 有完整說明）：瀏覽器抓不到的維度記 0 分；抄底側 RSI／恐懼貪婪
 只用絕對階梯、沒有 PiT 分位那一半；資費歷史只有約 3 個月。差異方向幾乎都是「HTML 版分數偏低」；
 唯一反向是逃頂側 OI×Funding 假頂折減（Python 有 OI 分位時才折、HTML 版沒有 OI 分位所以不折）。
 **不要拿 HTML 版分數去對 Python 版的門檻下結論**。

@@ -161,47 +161,45 @@ function classify(raw){
   return {kind:"us", display:s, code:s};
 }
 
+/* 配分捨入同 Python round()：剛好 .5 取偶數（Math.round 一律進位，會差 1 分） */
+function roundEven(x){ var f=Math.floor(x); return x-f===0.5?(f%2===0?f:f+1):Math.round(x); }
+
 /* ── 指標（對齊 cow-core.ts / watcher.py） ── */
 function sma(vals,n){ var out=new Array(vals.length).fill(null),s=0;
   for(var i=0;i<vals.length;i++){ s+=vals[i]; if(i>=n)s-=vals[i-n]; if(i>=n-1)out[i]=s/n; } return out; }
-function ema(vals,n){ var k=2/(n+1),out=new Array(vals.length).fill(null),prev=null;
-  for(var i=0;i<vals.length;i++){ prev=(prev===null?vals[i]:vals[i]*k+prev*(1-k)); if(i>=n-1)out[i]=prev; } return out; }
-function rsiSeries(close,n){ n=n||14; var out=new Array(close.length).fill(null);
-  if(close.length<=n) return out; var gain=0,loss=0,i,d;
-  for(i=1;i<=n;i++){ d=close[i]-close[i-1]; if(d>0)gain+=d; else loss-=d; }
-  gain/=n; loss/=n; out[n]=loss===0?100:100-100/(1+gain/loss);
-  for(i=n+1;i<close.length;i++){ d=close[i]-close[i-1];
-    gain=(gain*(n-1)+Math.max(d,0))/n; loss=(loss*(n-1)+Math.max(-d,0))/n;
-    out[i]=loss===0?100:100-100/(1+gain/loss); } return out; }
-function atrSeries(bars,n){ n=n||14; var out=new Array(bars.length).fill(null);
+/* 起算方式同 Python 端（pandas-ta）：EMA 以前 n 筆平均起算、RMA 從第一筆有值起算。
+   起算不同會讓分數不同，日線越少差越多（50 根以下時趨勢分可差 70 以上）；要改先跑 tests/test_html_score_parity.py */
+function ema(vals,n){ var k=2/(n+1),out=new Array(vals.length).fill(null);
+  if(vals.length<n)return out;
+  var prev=vals.slice(0,n).reduce(function(x,y){return x+y;},0)/n; out[n-1]=prev;
+  for(var i=n;i<vals.length;i++){ prev=vals[i]*k+prev*(1-k); out[i]=prev; } return out; }
+function rma(vals,n){ var out=new Array(vals.length).fill(null),prev=null;
+  for(var i=0;i<vals.length;i++){ if(vals[i]!==null)prev=prev===null?vals[i]:(prev*(n-1)+vals[i])/n;
+    out[i]=prev; } return out; }
+function rsiSeries(close,n){ n=n||14;
+  if(close.length<=n)return new Array(close.length).fill(null);
+  var d=close.map(function(c,i){return i===0?null:c-close[i-1];});
+  var g=rma(d.map(function(v){return v===null?null:Math.max(v,0);}),n);
+  var l=rma(d.map(function(v){return v===null?null:Math.max(-v,0);}),n);
+  return g.map(function(v,i){return v===null||v+l[i]===0?null:100*v/(v+l[i]);}); }
+function atrFrom(bars,n,first){ /* first=0：第一根用當日高低差；1：第一根不算（ADX 內部用） */
+  if(bars.length<n)return new Array(bars.length).fill(null);
   var tr=bars.map(function(b,i){ return i===0?b.h-b.l:Math.max(b.h-b.l,Math.abs(b.h-bars[i-1].c),Math.abs(b.l-bars[i-1].c)); });
-  if(bars.length<=n) return out;
-  var a=tr.slice(1,n+1).reduce(function(x,y){return x+y;},0)/n; out[n]=a;
-  for(var i=n+1;i<bars.length;i++){ a=(a*(n-1)+tr[i])/n; out[i]=a; } return out; }
-function adxSeries(bars,n){ n=n||14; var len=bars.length,out=new Array(len).fill(null);
-  if(len<2*n+1) return out;
-  var tr=new Array(len).fill(0),pdm=new Array(len).fill(0),mdm=new Array(len).fill(0),i;
-  for(i=1;i<len;i++){ var up=bars[i].h-bars[i-1].h,dn=bars[i-1].l-bars[i].l;
-    pdm[i]=up>dn&&up>0?up:0; mdm[i]=dn>up&&dn>0?dn:0;
-    tr[i]=Math.max(bars[i].h-bars[i].l,Math.abs(bars[i].h-bars[i-1].c),Math.abs(bars[i].l-bars[i-1].c)); }
-  function wilder(arr){ var o=new Array(len).fill(null);
-    var s=arr.slice(1,n+1).reduce(function(x,y){return x+y;},0); o[n]=s;
-    for(var j=n+1;j<len;j++){ s=s-s/n+arr[j]; o[j]=s; } return o; }
-  var str=wilder(tr),sp=wilder(pdm),sm=wilder(mdm),dx=new Array(len).fill(null);
-  for(i=n;i<len;i++){ if(!str[i])continue;
-    var pdi=100*sp[i]/str[i],mdi=100*sm[i]/str[i];
-    dx[i]=pdi+mdi===0?0:100*Math.abs(pdi-mdi)/(pdi+mdi); }
-  var a=null,seed=[];
-  for(i=n;i<len;i++){ if(dx[i]===null)continue;
-    if(a===null){ seed.push(dx[i]); if(seed.length===n){ a=seed.reduce(function(x,y){return x+y;},0)/n; out[i]=a; } }
-    else { a=(a*(n-1)+dx[i])/n; out[i]=a; } }
-  return out; }
+  var seed=tr.slice(first,n).reduce(function(x,y){return x+y;},0)/(n-first);
+  return rma(tr.map(function(v,i){return i<n-1?null:i===n-1?seed:v;}),n); }
+function atrSeries(bars,n){ return atrFrom(bars,n||14,0); }
+function adxSeries(bars,n){ n=n||14;
+  var up=bars.map(function(b,i){return i===0?null:b.h-bars[i-1].h;}),
+    dn=bars.map(function(b,i){return i===0?null:bars[i-1].l-b.l;});
+  var p=rma(up.map(function(u,i){return u===null?null:u>dn[i]&&u>0?u:0;}),n),
+    m=rma(dn.map(function(d,i){return d===null?null:d>up[i]&&d>0?d:0;}),n),atr=atrFrom(bars,n,1);
+  return rma(p.map(function(v,i){return !atr[i]||v+m[i]===0?null:100*Math.abs(v-m[i])/(v+m[i]);}),n); }
 function indicators(bars){
   var close=bars.map(function(b){return b.c;});
   var e12=ema(close,12),e26=ema(close,26);
   var macd=close.map(function(_,i){ return e12[i]!==null&&e26[i]!==null?e12[i]-e26[i]:null; });
-  var sigRaw=ema(macd.map(function(v){return v==null?0:v;}),9);
-  var macdSig=sigRaw.map(function(v,i){ return macd[i]===null||i<33?null:v; });
+  var m0=macd.findIndex(function(v){return v!==null;});
+  var macdSig=m0<0?macd.slice():new Array(m0).fill(null).concat(ema(macd.slice(m0),9));
   var sma730=sma(close,730),sma1400=sma(close,1400),sma200=sma(close,200);
   var i=bars.length-1;
   return {bars:bars,close:close,sma50:sma(close,50),sma200:sma200,ema20:ema(close,20),
@@ -290,7 +288,7 @@ function volPriceTop(bars){
   return {score:0,max:15,label:"量價 量"+ratio.toFixed(1)+"x（無背離）"};
 }
 var rescale=function(s,newMax){ return s.max<=0?{score:s.score,max:newMax,label:s.label}
-  :{score:Math.round(s.score*newMax/s.max),max:newMax,label:s.label}; };
+  :{score:roundEven(s.score*newMax/s.max),max:newMax,label:s.label}; };
 function panelMeta(kind,score){
   if(kind==="twHigh")return score>=65?["強烈逃頂","var(--red)"]:score>=45?["明確過熱","var(--orange)"]:
     score>=30?["偏熱警戒","var(--yellow)"]:score>=15?["中性","var(--dim)"]:["無過熱","var(--green)"];
@@ -303,7 +301,7 @@ function panelMeta(kind,score){
 /* 台股面板：權重/門檻同 twHigh（抄底四維重驗無訊號，已撤下）；TDCC 集保瀏覽器抓不到 → 該維 0 分（簡化版） */
 function twHigh(ind,chip){
   var div=divergenceCombo(ind,"top");
-  var dS=div.n>=2?20:div.n===1?Math.round(9+5*div.strength):0;
+  var dS=div.n>=2?20:div.n===1?roundEven(9+5*div.strength):0;
   var rsi=ind.last.RSI_14,rS=0;
   if(rsi!=null)rS=rsi>=80?10:rsi>=70?6:0;
   var technical={name:"技術衰竭",score:dS+rS,max:30,
@@ -348,7 +346,7 @@ function cryptoPanels(ind,ext){
   var derivatives={name:"合約過熱",score:fS,max:30,na:ann===null,
     label:"資費年化 "+(ann===null?"—":Math.round(ann)+"%")+"；OI 分位無歷史源 0 分（簡化版）"};
   var divT=divergenceCombo(ind,"top");
-  var dS=divT.n>=2?18:divT.n===1?Math.round(8+4*divT.strength):0;
+  var dS=divT.n>=2?18:divT.n===1?roundEven(8+4*divT.strength):0;
   var rsi=ind.last.RSI_14,rS=0;
   if(rsi!=null)rS=rsi>=80?7:rsi>=75?5:rsi>=70?3:0;
   var technical={name:"技術衰竭",score:dS+rS,max:25,
@@ -375,7 +373,7 @@ function cryptoPanels(ind,ext){
   var lderiv={name:"合約超冷",score:lfS,max:20,na:ann===null,
     label:"資費年化 "+(ann===null?"—":Math.round(ann)+"%")+"；OI 清洗無歷史源 0 分（簡化版）"};
   var divB=divergenceCombo(ind,"bottom");
-  var bdS=divB.n>=2?14:divB.n===1?Math.round(6+4*divB.strength):0;
+  var bdS=divB.n>=2?14:divB.n===1?roundEven(6+4*divB.strength):0;
   var brS=0;
   if(rsi!=null)brS=rsi<=20?6:rsi<=25?4:rsi<=30?2:0;
   var btech={name:"技術回穩",score:bdS+brS,max:20,
