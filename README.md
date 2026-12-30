@@ -1,4 +1,4 @@
-# Cow — 比特幣投資戰情室 v3.92
+# Cow — 比特幣投資戰情室 v3.94
 
 > **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
@@ -120,15 +120,15 @@ scripts/
   stock_profile.py         個股評價資料收集器（台股／美股／海外掛牌〔如 LSE 的 `XNAS.L`〕通用，供 `stock-evaluator` agent；`--json` 供程式消費；非台股的成交額單位跟 Yahoo meta 幣別走，流動性分級只有 TWD／USD 兩組門檻，其他幣別明示「未分級」）：一支代號進、結構化 profile 出（無效代號如空字串、單獨 `USDT` 只印一行錯誤、exit 1）。**決定性資料收集在程式、判讀留給 agent**——同一支股票同一天跑兩次必須得到同一組數字。價格走 Yahoo（`service.ohlc_universal`，兩市場同一路徑）／台股技術面走 tw_stock_climber DB 的 **Adj_Close**（open/high/low 同乘還原因子一起還原）＋估值籌碼 TDCC／美股僅 OHLCV（無免費籌碼源，這是事實不是疏漏）／型態呼叫 climber `analyzers.panel_indicators` 純函式（兩市場共用同一份判定邏輯）。輸出含 `run_at`（執行時鐘）／`data_as_of`／`chip.as_of`／`chip.tdcc.as_of` 四個時間戳分明、`price_source` 來源追蹤、`tech_coverage` 母體涵蓋率、結構化 `radar.*.dims`（含各維 `sub` 原始數值）。**刻意不輸出綜合「可炒性總分」**（把未回測維度加權會讓人以為它經過驗證，CONSTITUTION 8-12）
   tw_volwindow_calib.py    量能維均量視窗校準（離線手動跑）：掃 1/3/5/10/20 日均量視窗的逃頂/抄底 AUC，拍板 `VOL_WINDOW=5`
   tw_calib_extract.py      台股維度校準 S1：抽取 panel（多檔×多日 PE/PB/融資變化/法人占量/TDCC 大戶散戶 + fwd_ret），存 scripts/data/tw_calib_panel.parquet（gitignore），供 S2/S2b 回測（離線手動跑，非 pytest）
-  tw_dim_backtest.py       台股維度校準 S2：每日 ±18% 二分近似標註，各維單維 AUC（auc/per_stock_pctile 為 S2b 共用單一來源）。發現 PE/PB 絕對值勝個股分位
-  tw_swing_backtest.py     台股維度校準 S2b：swing-only 標註（±10日 centered 窗轉折點）重測，更嚴格貼近實戰「在轉折點判真底/假底、真頂/假頂」。複用 tw_dim_backtest.auc。拍板配重：逃頂估值最強(AUC~0.63)、抄底融資清洗最強(0.564)、台股底部與加密非對稱
+  tw_dim_backtest.py       台股維度校準 S2：每日前瞻 60 日報酬對波動標準化門檻（±1σ）標註，各維單維 AUC（auc/per_stock_pctile 為 S2b 共用單一來源）。發現 PE/PB 絕對值勝個股分位
+  tw_swing_backtest.py     台股維度校準 S2b：主評估用每個交易日＋20 日冷卻期（不看未來），±10 日轉折點只作輔助診斷。複用 tw_dim_backtest.auc。拍板配重：逃頂估值最強(AUC~0.63)、抄底融資清洗最強(0.564)（舊 swing 口徑，尚未重跑）、台股底部與加密非對稱
   tw_variant_extract.py    台股維度 v0.3 弱維強化：擴充 panel 抽取（原始法人分欄／融資融券等，離線、唯讀 climber DB），供 tw_variant_backtest 回測變體
-  tw_variant_backtest.py   台股維度 v0.3 弱維強化：讀 tw_variant_panel.parquet，對各弱維候選變體算 out-of-sample swing AUC 並對照現役 baseline
+  tw_variant_backtest.py   台股維度 v0.3 弱維強化：讀 tw_variant_panel.parquet，對各弱維候選變體算 AUC／冷卻 Lift，只用 2024 前選拔，並對照現役 baseline
   tw_label_sweep.py        台股維度 v0.3 P4 labeling 穩健性 sweep：掃反向門檻 12/15/18/25% × 持有 30/60/90 日，確認 AUC 排序不隨 labeling 翻轉
   tw_tdcc_retest.py        TDCC 維度重測：大戶週變化／連增版 vs 靜態持股比 level 的判別力
-  tw_universal_backtest.py 台股「通用量價/結構」新維校準（swing-only AUC）：relative_high_tw/low_tw 疊加的 vol_price／structure 兩維（v0.5 拍板依據）
+  tw_universal_backtest.py 台股「通用量價/結構」新維校準（無前視母體 AUC／Lift）：relative_high_tw/low_tw 疊加的 vol_price／structure 兩維（v0.5 拍板依據）
   tw_position_calib.py     台股「三軸 composite → 建議倉位」擬合起手驗證（climber DB 全歷史）
-  us_universal_backtest.py 美股逃頂/抄底三維校準（swing-only AUC，方法同 tw_universal_backtest）
+  us_universal_backtest.py 美股逃頂/抄底三維校準（無前視母體 AUC／Lift，方法同 tw_universal_backtest）
   backtest_composite.py    2 年回測 core.action_ensemble 三軸合成行動（含 cycle 深跌補強），印訊號轉換日與其後 30/60 日漲跌——歸納/驗證用、非調參
   backtest_radar_at_date.py 用目前的逃頂/抄底算法回測指定歷史日期當天的分數（`python scripts/backtest_radar_at_date.py 2026-05-06`，可多個日期）
   universal_watch_poc.py   PoC：證明趨勢方向與技術指標（除 AHR999）為通用 OHLC、可延伸到其他幣對／台股／美股（與 watcher.py 共用 service/ohlc_universal）
@@ -206,6 +206,7 @@ tests/
   test_funding_history.py     資費近期檔：雲端 fallback、過舊守門、未滿三筆用近三筆均值、裁切與不重寫
   test_etf_flow.py            service/etf_flow._summarize：佔位 0.0 不打斷連續流出/流入 streak；最新日沒出齊不採用
   test_macro_flags.py         build_macro_flags：FRED 缺值不給分並標示缺項；事件臨近只提示、抄底側不計總經
+  test_redteam22_g1.py～g5.py  2026-12-24 紅隊其餘 22 條（回測與校準腳本：切分、隔離、遮罩、公布延遲、次日開盤成交）
   test_yoryoku_20261230_fixes.py  2026-12-24 紅隊修正（OI 單邊、短窗資費、長假籌碼、市場軸防抖等）
   test_macro_events.py        service/macro_events.get_next_macro_event 單元測試
   test_momentum.py            core/momentum.time_series_momentum 單元測試
@@ -360,7 +361,7 @@ tests/
 * **輸出**：資金曲線圖、交易明細（含進出場價、持倉天數、報酬率）、Sharpe Ratio（日線市值曲線計算）、CSV 下載
 
 #### 子分頁 2：💰 雙幣滾倉回測
-模擬歷史上持續滾動操作雙幣理財的長期績效，對比買入持有 (Buy & Hold)。
+模擬歷史上持續滾動操作雙幣理財的長期績效，對比買入持有 (Buy & Hold)。**單檔策略，和 Tab 3 的三檔即時建議不是同一套**，績效不能互相套用。
 
 #### 子分頁 3：🐂 牛市雷達準確度
 驗證長週期羅盤評分的歷史預測能力：回測每次評分觸發特定閾值後的後續報酬，同時疊加 MA50 視覺化。
@@ -381,9 +382,9 @@ tests/
 
 六層出場優先級：
 1. **Climax Exit**：正乖離 > 30% 或爆量長上影線（散戶 FOMO 頂部訊號）
-2. **ATR 停損**：當日**最低價**跌破 `進場當日收盤價 - N×ATR`（盤中觸發），以停損價結算；跳空跌破則以開盤價結算（較保守）
-3. **ATR 目標**：當日**最高價**達 `進場當日收盤價 + M×ATR`（盤中觸發），以目標價結算；跳空衝過則以開盤價結算。同日若停損與目標皆觸發 → 保守採停損
-4. **Chandelier Exit**：追蹤止利（N 日最高點 - K×ATR）
+2. **ATR 停損**：當日**最低價**跌破 `進場開盤價 - N×前一日ATR`（盤中觸發），以停損價結算；跳空跌破則以開盤價結算（較保守）
+3. **ATR 目標**：當日**最高價**達 `進場開盤價 + M×前一日ATR`（盤中觸發），以目標價結算；跳空衝過則以開盤價結算。同日若停損與目標皆觸發 → 保守採停損
+4. **Chandelier Exit**：追蹤止利（N 日最高點 - K×ATR）。第 1、4、5、6 層都是收盤確認、次日開盤賣出
 5. **Time Stop**：持倉 ≥ 15 日且淨報酬 < 5%，強制出場
 6. **EMA 停損**：跌破防守均線（最後防線）
 
@@ -525,6 +526,27 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.94 (2026-12-30)
+
+紅隊清單其餘 22 條。**雷達分數、權重、門檻都沒動**；修的是回測與校準腳本。以前用這些腳本跑出的數字是舊口徑，除另有註明外都還沒重跑。
+
+**回測頁（數字會變）**
+- **fix(walkforward)**: 進階模式中，收盤才確認的出場改次日開盤成交（舊版當天收盤）；進場當日就檢查停損與目標，兩者改以進場開盤價與前一日 ATR 計算；出場日的權益改記現金
+- **fix(dual)**: 雙幣滾倉補最後一天到期的結算，期末閒置 USDT 以最後收盤折回 BTC；頁面標明「單檔策略，和三檔即時建議不是同一套」
+- **docs(robustness)**: 蒙地卡羅回撤標明只看平倉結算點，不含持倉浮虧
+
+**校準腳本**
+- **fix(backtest)**: 選拔只用 2024 年前；2024～2026 改標「已用於選模」，2027 年起封存。標籤用到下一段價格的列剔除
+- **fix(backtest)**: 台美股單維評估改用每個交易日（台股結構維與美股每 5 日取一點）＋20 日冷卻期，事件門檻隨波動縮放；事後挑出的轉折點只作診斷
+- **fix(backtest)**: 尾端還不知道結果的日子不再算成誤報或負樣本；價格平盤不重複計事件
+- **feat(bench)**: 抄底側門檻表多兩欄較嚴的抓到率：「前 7 日內才算」「一次訊號只算一個底」；主口徑（前 30 日到後 7 日）不變
+- **fix(tw)**: 校準面板的集保延 7 天才可見、超過 34 天當缺值；變體的法人、融資延一天。**現有面板要重抽**，沒重抽時腳本會印警告
+- **fix(us)**: 前瞻報酬改用還原股息價
+- **fix(season)**: 回放舊日期時不再讀到之後的高點；`compute_trend_score` 只看到當日為止
+- **fix(calib)**: 雙幣梯形校準改以到期日收盤判定行權，排除週末與空頭；底部可靠度敏感度改測相對權重
+
+- **test**: 新增 `tests/test_redteam22_g1.py`～`g5.py`
 
 ### v3.93 (2026-12-30)
 

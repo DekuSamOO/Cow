@@ -6,10 +6,12 @@ core/action_ensemble.compute_composite_action 的建議倉位（RIDE→60-80%、
 估值分支在回放中因 OI/ETF/SOPR 缺歷史幾乎不觸發、且 BTC 趨勢淨分→後續報酬呈 U 型非單調。
 
 但台股的逃頂/抄底分數（relative_high_tw/low_tw）不依賴 OI/ETF/SOPR，climber DB 有全歷史可測。
-本腳本用**代表性樣本**（系統抽樣、非全市場）重建歷史逐日 trend_net + escape/low 分數，餵進
-與 production watcher.py 完全相同的呼叫方式（compute_trend_score → compute_relative_high_tw/
-low_tw → compute_composite_action，不傳 cycle_score），檢驗各行動分類（依 pos_mid 排序）的
+本腳本用**代表性樣本**（系統抽樣、非全市場）重建歷史逐日 trend_net + escape 分數，餵進
+與 production watcher.py 相同的呼叫方式（compute_trend_score → compute_relative_high_tw →
+compute_composite_action，low_score 傳 None、不傳 cycle_score），檢驗各行動分類（依 pos_mid 排序）的
 後續報酬是否真的隨倉位單調——這是「起手驗證」，非最終定論。
+2026-12-30 口徑修正，尚未重跑：補上集保維度（舊版沒傳，逃頂少算最多 8 分）、不再傳抄底分數
+（watcher 自 2026-12-25 起傳 None）。先前引用的結果都是舊口徑。
 
 方法：
   1. climber DB 系統抽樣 N 檔（依 Stock_ID 排序等距取樣，涵蓋新舊上市/各規模）。
@@ -31,12 +33,13 @@ import pandas as pd
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core.indicators import calculate_technical_indicators           # noqa: E402
 from core.trend_direction import compute_trend_score                 # noqa: E402
 from core.relative_high_tw import compute_relative_high_tw           # noqa: E402
-from core.relative_low_tw import compute_relative_low_tw             # noqa: E402
 from core.action_ensemble import compute_composite_action            # noqa: E402
+from tw_dim_backtest import _SURVIVOR_NOTE_TW                        # noqa: E402
 
 # S-3（2026-07-06）：改相對路徑，假設 tw_stock_climber 與 Cow 為同層 sibling repo；
 # 可用環境變數 TW_CLIMBER_DB 覆蓋（非 sibling 佈局時）。
@@ -45,6 +48,8 @@ _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.normpath(
 _SPLIT = "2024-01-01"
 _WARMUP = 260     # SMA_200(200) + 緩衝，足夠 divergence lookback=120 / vol_pctile 需 60+VOL_WINDOW-1 根
 _FWD = (20, 60)   # 前瞻報酬窗（交易日）
+_TDCC_LAG_DAYS = 7   # 集保資料日（週五）到查得到的保守延遲；公布前的日子只能用再前一週
+_TDCC_MAX_AGE_DAYS = 34   # 現役 get_tdcc 最多往回找 4 週，資料日再舊就查不到
 _LIVE_HIST = 2440  # watcher 線上抓 10 年日線（約 2440 根）；量能分位的母體長度要跟它一樣
 
 
@@ -79,15 +84,32 @@ def _load_stock_df(con, stock_id: str, min_date: str) -> pd.DataFrame:
     # 融資與法人當晚才公布：T 日收盤決策只看得到 T-1（2026-12-30 起；均量由 as_of 對齊同一天）
     df["total_inst"] = dq["Total_Inst_BuySell"].shift(1)
     df["fin_chg_pct"] = (dq["Margin_Balance"].pct_change(fill_method=None) * 100).shift(1)
+    df = _attach_tdcc(df, pd.read_sql_query(
+        "SELECT Date, major_pct, retail_pct FROM tdcc_holding "
+        "WHERE Stock_ID = ? AND major_pct > 0 ORDER BY Date", con, params=[stock_id]))
     df["price"] = dq["Adj_Close"].fillna(dq["Close"]).astype(float)
     for n in _FWD:
         df[f"fwd_{n}"] = df["price"].shift(-n) / df["price"] - 1
     return df
 
 
+def _attach_tdcc(df: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
+    """每個交易日取「當天已公布」的最近一週集保持股比；沒有或太舊（>34 天）就留 NaN（評分端當無資料、0 分）。"""
+    df = df.copy()
+    avail = pd.to_datetime(tdcc["Date"], format="%Y%m%d") + pd.Timedelta(days=_TDCC_LAG_DAYS)
+    for c in ("major_pct", "retail_pct"):
+        s = pd.Series(tdcc[c].to_numpy(dtype=float), index=pd.DatetimeIndex(avail))
+        df[c] = s.reindex(df.index, method="ffill",
+                          tolerance=pd.Timedelta(days=_TDCC_MAX_AGE_DAYS - _TDCC_LAG_DAYS))
+    return df
+
+
 def _chip_at(df: pd.DataFrame, pos: int) -> dict:
     r = df.iloc[pos]
+    tdcc = (None if pd.isna(r.get("retail_pct")) else
+            {"major_pct": float(r["major_pct"]), "retail_pct": float(r["retail_pct"])})
     return {
+        "tdcc": tdcc,
         "valuation": {"pe": r.get("PE"), "pb": r.get("PB")},
         "margin": {"fin_chg_pct": r.get("fin_chg_pct")},
         "institutional": {"total_net": r.get("total_inst")},
@@ -130,8 +152,7 @@ def main():
             trend_net, _ = compute_trend_score(row, win)
             chip = _chip_at(df, pos)
             esc_score, _ = compute_relative_high_tw(row, win, chip=chip)
-            low_score, _ = compute_relative_low_tw(row, win, chip=chip)
-            act = compute_composite_action(trend_net, esc_score, low_score)
+            act = compute_composite_action(trend_net, esc_score, None)   # 同 watcher._composite_panel
             if act is None:
                 continue
             rec = {
@@ -159,8 +180,8 @@ def main():
             fwd20_mean=("fwd_20", "mean"), fwd20_med=("fwd_20", "median"),
             fwd60_mean=("fwd_60", "mean"), fwd60_med=("fwd_60", "median"),
         ).sort_values("pos_mid")
-        print(f"  {'action_key':<16}{'pos_mid':>8}{'n':>8}{'fwd20均':>9}{'fwd20中':>9}"
-              f"{'fwd60均':>9}{'fwd60中':>9}")
+        print(f"  {'action_key':<16}{'pos_mid':>8}{'n':>8}{'fwd20均*':>9}{'fwd20中*':>9}"
+              f"{'fwd60均*':>9}{'fwd60中*':>9}")
         for key, r in g.iterrows():
             print(f"  {key:<16}{r['pos_mid']:>7.0f}%{int(r['n']):>8,}"
                   f"{r['fwd20_mean']*100:>8.1f}%{r['fwd20_med']*100:>8.1f}%"
@@ -179,6 +200,8 @@ def main():
     print("判讀：桶級等級相關趨近 +1 → 現行倉位階梯方向站得住腳（可考慮把 TW 這邊的「未擬合」")
     print("      轉為「已用代表性樣本驗證方向」；接近 0 或負值 → 維持「未擬合」標籤誠實反映現況。")
     print("⚠️ 本腳本為代表性子集起手驗證，非全市場定論；action_key 分桶樣本數不均可能影響穩健度。")
+    print(f"⚠️ 每 {args.sample_every} 個交易日取一次、看 {_FWD[-1]} 日報酬：樣本期間互相重疊，n 不是獨立樣本數。")
+    print(_SURVIVOR_NOTE_TW)
 
 
 if __name__ == "__main__":

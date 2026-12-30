@@ -28,6 +28,9 @@ _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.normpath(os.path.join(
     "..", "tw_stock_climber", "db", "twse_official_data.db"))
 _DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tw_calib_panel.parquet")
 _FWD_DAYS = 60
+# 集保資料日（週五）到查得到的延遲；現役 get_tdcc 最多往回找 4 週，資料日超過 34 天就查不到
+_TDCC_LAG_DAYS = 7
+_TDCC_MAX_AGE_DAYS = 34
 
 
 def load_panel(db_path: str, min_date: str) -> pd.DataFrame:
@@ -59,9 +62,9 @@ def build_features(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
     ratio = dq["Total_Inst_BuySell"] / dq["avg_vol_20"].where(dq["avg_vol_20"] > 0) * 100
     dq["inst_ratio"] = ratio.groupby(dq["Stock_ID"], sort=False).shift(1)
 
-    # TDCC merge_asof：每 (stock,date) 取 ≤ 當日最近週五的集保
+    # TDCC merge_asof：每 (stock,date) 取當天已公布的最近一週；太舊（>34 天）當缺值
     tdcc = tdcc.copy()
-    tdcc["tdcc_date"] = pd.to_datetime(tdcc["tdcc_date"], format="%Y%m%d")
+    tdcc["tdcc_date"] = pd.to_datetime(tdcc["tdcc_date"], format="%Y%m%d") + pd.Timedelta(days=_TDCC_LAG_DAYS)
     tdcc = tdcc.sort_values(["Stock_ID", "tdcc_date"])
     dq = dq.sort_values(["Stock_ID", "Date"])
     merged = []
@@ -72,11 +75,13 @@ def build_features(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
             sub = sub.assign(major_pct=float("nan"), retail_pct=float("nan"))
         else:
             sub = pd.merge_asof(sub, t[["tdcc_date", "major_pct", "retail_pct"]],
-                                left_on="Date", right_on="tdcc_date", direction="backward")
+                                left_on="Date", right_on="tdcc_date", direction="backward",
+                                tolerance=pd.Timedelta(days=_TDCC_MAX_AGE_DAYS - _TDCC_LAG_DAYS))
         merged.append(sub)
     out = pd.concat(merged, ignore_index=True)
+    out["tdcc_lag_days"] = _TDCC_LAG_DAYS      # 版本欄：下游靠它分辨舊面板
     return out[["Date", "Stock_ID", "price", "fwd_ret", "PE", "PB",
-                "fin_chg_pct", "inst_ratio", "major_pct", "retail_pct"]]
+                "fin_chg_pct", "inst_ratio", "major_pct", "retail_pct", "tdcc_lag_days"]]
 
 
 def main():

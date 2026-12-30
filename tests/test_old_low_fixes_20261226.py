@@ -203,8 +203,8 @@ def test_walkforward_label_sign_and_help(monkeypatch):
     assert not at.exception, at.exception
     entry = next(t for t in figs[-1].data if t.name == "進場")
     assert list(entry.text) == ["-5", "+12"]
-    assert "進場當日收盤價 -" in at.slider(key="wf_atr_sl").help
-    assert "進場當日收盤價 +" in at.slider(key="wf_atr_tp").help
+    assert "進場價（當日開盤）-" in at.slider(key="wf_atr_sl").help
+    assert "進場價（當日開盤）+" in at.slider(key="wf_atr_tp").help
 
 
 # ── B4 No.12 指標沒算出來時，牛市雷達分頁不可當掉 ───────────────────────

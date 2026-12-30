@@ -172,7 +172,22 @@ def _score_slope(row, df) -> dict:
     # SMA_50 近 20 日斜率（df 可選；缺則略過此子項）
     s50_s, s50_lbl = 0, ""
     if df is not None and "SMA_50" in getattr(df, "columns", []):
-        s50 = df["SMA_50"].dropna()
+        df_pit = df
+        row_name = getattr(row, "name", None)
+        if row_name is not None and hasattr(df, "index"):
+            # PiT 截斷：依 row.name 只取評分當日及之前的列，防止回測傳入全期 df 時偷看末端斜率
+            try:
+                if isinstance(df.index, pd.DatetimeIndex):
+                    idx = df.index.tz_localize(None) if df.index.tz is not None else df.index
+                    cutoff = pd.Timestamp(row_name)
+                    if cutoff.tzinfo is not None:
+                        cutoff = cutoff.tz_localize(None)
+                    df_pit = df.loc[idx <= cutoff]
+                else:
+                    df_pit = df.loc[df.index <= row_name]
+            except (TypeError, ValueError):
+                df_pit = df
+        s50 = df_pit["SMA_50"].dropna()
         if len(s50) >= 21 and s50.iloc[-21] not in (0, None) and not math.isnan(s50.iloc[-21]):
             chg = (s50.iloc[-1] - s50.iloc[-21]) / s50.iloc[-21] * 100
             if   chg >= 1.0:  s50_s, s50_lbl = 5, "SMA50 升"
@@ -229,9 +244,10 @@ def compute_trend_score(
 
     回傳 (net:int, signals:dict[dim] = {value,score,max,label,note,sub})。
 
-    row：最新日線（含 close / SMA_50 / SMA_200 / SMA_200_Slope / MACD /
+    row：評分當日日線（即時運作取最新列；含 close / SMA_50 / SMA_200 / SMA_200_Slope / MACD /
          MACD_Signal / MACD_Hist / ADX，需先過 core.indicators）。
-    df ：完整日線（SMA_50 近 20 日斜率用，可選）。
+    df ：截至評分當日（<= row.name）的日線序列（SMA_50 近 20 日斜率用，可選；回測應傳 PiT 截斷序列，
+         若傳入完整歷史且 row.name 可比對，內部亦會自動截斷至 <= row.name 防偷看未來）。
     """
     ma = _score_ma_structure(row)
     macd = _score_macd(row)

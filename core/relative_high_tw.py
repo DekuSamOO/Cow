@@ -30,6 +30,7 @@ core/relative_high_tw.py  ·  v0.5（2026-07-02 疊加新維回測拍板）
             `forming_last` 供 live 盤中排除未結算今日棒。**配重與分級門檻不動。**
   2026-12-30：融資、法人改用**前一日**的值重跑（當晚才公布，T 日收盤看不到；舊版偷看一天）：
             swing 逃頂（≥2024）融資 0.536→0.533、法人 0.511→0.511；總分 65 分門檻 lift 1.56x→1.50x
+            （當時尾端未滿前瞻窗的觸發都算誤報；2026-12-30 口徑修正，尚未重跑）
             （`tests/radar_bench_tw.py` 14 檔、約 2017~2026-12-29）。配重與門檻不動。
             檔頭各維 AUC 只有融資、法人換成這次的值，其餘仍是 2026-07 的（同次重跑：PE 0.635、PB 0.648、散戶 0.561）。
 PE/PB **用絕對值非分位**（swing 重測：絕對 PE 0.626 大勝個股分位 0.452/0.452，且分位多次反向 <0.5）。
@@ -80,8 +81,8 @@ def _vol_population(v, window: int):
 def vol_pctile(df, *, window: int = VOL_WINDOW, drop_last: bool = False) -> Optional[float]:
     """近 `window` 日均量在個股自身歷史的分位（0–1，midrank 處理 ties）。
     自包含、零外部依賴（用 df 本身的 volume 歷史）→ 與 watcher live 自包含原則一致。
-    回測對應 scripts 的 per_stock_pctile（expanding 分位，無 look-ahead）——本式「最新值對
-    整段歷史排名」在最後一根上即 expanding 分位的當日值，故**只要 df 的歷史長度與校準面板
+    回測對應 `scripts/tw_volwindow_calib.live_vol_pctile`（往前滾動 10 年，無 look-ahead）——本式「最新值對
+    整段歷史排名」在最後一根上即該分位的當日值，故**只要 df 的歷史長度與校準面板
     對齊，兩邊就同口徑**（`service.ohlc_universal.fetch_ohlc` 預設 `rng="10y"` 即為此，
     改短會系統性推高分位，見該函式警語）。
     比較母體是 df 歷史上**每一天的同口徑 N 日均量**，故這是「量能水準的歷史排名」，

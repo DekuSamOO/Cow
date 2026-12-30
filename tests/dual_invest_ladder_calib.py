@@ -7,7 +7,9 @@ tests/dual_invest_ladder_calib.py
 
 背景：strategy/dual_invest.calculate_ladder_strategy 產 3 檔行權價，現行資金權重
   激進 30% / 中性 30% / 保守 40%（硬訂）。本腳本回測各檔：
-    - 行權率（t_days 內價格觸及行權價的比例）：SELL_HIGH 看其後高點≥strike；BUY_LOW 看低點≤strike。
+    - 行權率：第 t_days 天收盤 ≥strike（SELL_HIGH）／≤strike（BUY_LOW）的比例。雙幣是到期單點結算，
+      中途碰到不算（2026-12-30 修正；舊版用區間最高／最低價觸價，會高估）。
+    - 只取 get_current_suggestion 真的會給建議的日子：排除週末；BUY_LOW 另排除 EMA_20 < SMA_50。
     - 權利金 APY 中位（calculate_ladder_strategy 內 BS 估）。
   → 提供「行權率 × 權利金」的實證權衡。
 
@@ -38,27 +40,27 @@ def _parse_apy(s):
 
 
 def _backtest(btc, product_type):
-    high = btc["high"].values.astype(float)
-    low = btc["low"].values.astype(float)
+    close = btc["close"].values.astype(float)
     n = len(btc)
     acc = {t: {"exer": [], "apy": [], "dist": []} for t in TIERS}
-    need = ["ATR", "close", "BB_Upper", "BB_Lower"]
+    need = ["ATR", "close", "BB_Upper", "BB_Lower", "EMA_20", "SMA_50"]
     for k in range(60, n - T_DAYS):
         row = btc.iloc[k]
         if any(c not in row or pd.isna(row[c]) for c in need):
+            continue
+        if row.name.weekday() >= 5:
+            continue
+        if product_type == "BUY_LOW" and row["EMA_20"] < row["SMA_50"]:
             continue
         try:
             targets = calculate_ladder_strategy(row, product_type, t_days=T_DAYS)
         except Exception:
             continue
-        fut_hi = high[k + 1:k + 1 + T_DAYS]
-        fut_lo = low[k + 1:k + 1 + T_DAYS]
-        if not len(fut_hi):
-            continue
+        fixing = close[k + T_DAYS]
         for tgt in targets:
             t = tgt["Type"]
             strike = float(tgt["Strike"])
-            exercised = (fut_hi.max() >= strike) if product_type == "SELL_HIGH" else (fut_lo.min() <= strike)
+            exercised = (fixing >= strike) if product_type == "SELL_HIGH" else (fixing <= strike)
             acc[t]["exer"].append(1 if exercised else 0)
             acc[t]["apy"].append(_parse_apy(tgt["APY(年化)"]))
             acc[t]["dist"].append(float(tgt["Distance"]))

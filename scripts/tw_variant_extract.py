@@ -28,6 +28,9 @@ _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.normpath(os.path.join(
     "..", "tw_stock_climber", "db", "twse_official_data.db"))
 _DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tw_variant_panel.parquet")
 _FWD_DAYS = 60
+# 集保資料日（週五）到查得到的延遲；現役 get_tdcc 最多往回找 4 週，資料日超過 34 天就查不到
+_TDCC_LAG_DAYS = 7
+_TDCC_MAX_AGE_DAYS = 34
 
 
 def load_raw(db_path: str, min_date: str):
@@ -53,9 +56,9 @@ def build(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
     g = dq.groupby("Stock_ID", sort=False)
     dq["fwd_ret"] = g["price"].shift(-_FWD_DAYS) / dq["price"] - 1
 
-    # TDCC merge_asof：每 (stock,date) 取 ≤ 當日最近週五（與 baseline 同法）
+    # TDCC merge_asof：每 (stock,date) 取當天已公布的最近一週；太舊（>34 天）當缺值
     tdcc = tdcc.copy()
-    tdcc["tdcc_date"] = pd.to_datetime(tdcc["tdcc_date"], format="%Y%m%d")
+    tdcc["tdcc_date"] = pd.to_datetime(tdcc["tdcc_date"], format="%Y%m%d") + pd.Timedelta(days=_TDCC_LAG_DAYS)
     tdcc = tdcc.sort_values(["Stock_ID", "tdcc_date"])
     dq = dq.sort_values(["Stock_ID", "Date"])
     tcols = ["tdcc_date", "major_pct", "mid_pct", "retail_pct",
@@ -69,13 +72,16 @@ def build(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
                 sub = sub.assign(**{c: float("nan")})
         else:
             sub = pd.merge_asof(sub, t[tcols], left_on="Date", right_on="tdcc_date",
-                                direction="backward")
+                                direction="backward",
+                                tolerance=pd.Timedelta(days=_TDCC_MAX_AGE_DAYS - _TDCC_LAG_DAYS))
         merged.append(sub)
     out = pd.concat(merged, ignore_index=True)
+    out["tdcc_lag_days"] = _TDCC_LAG_DAYS      # 版本欄：下游靠它分辨舊面板
     keep = ["Date", "Stock_ID", "price", "fwd_ret", "Open", "High", "Low", "Close",
             "Volume", "PE", "PB", "Foreign_BuySell", "Trust_BuySell", "Dealer_BuySell",
             "Total_Inst_BuySell", "Margin_Balance", "Short_Balance",
-            "major_pct", "mid_pct", "retail_pct", "major_lots", "mid_lots", "retail_lots"]
+            "major_pct", "mid_pct", "retail_pct", "major_lots", "mid_lots", "retail_lots",
+            "tdcc_lag_days"]
     return out[keep]
 
 

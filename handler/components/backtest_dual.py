@@ -13,6 +13,9 @@ from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
 def render(btc, call_risk=None, put_risk=None):
     """Sub-Tab 2: 雙幣滾倉回測"""
     st.markdown("#### 💰 雙幣理財長期滾倉回測")
+    st.caption("⚠️ 這裡回測的是「單檔」策略：每次只掛一檔，距離隨 ATR、ADX、J 值調整。"
+               "雙幣理財分頁的即時建議是三檔梯形（30／30／40），距離算法不同。"
+               "兩者不是同一套，這裡的績效不能拿來判斷即時建議好不好。")
     if stop_if_no_indicators(btc, "無法回測", extra=("BB_Upper", "BB_Lower")):
         return
 

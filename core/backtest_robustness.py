@@ -11,6 +11,7 @@ core/backtest_robustness.py
 
 2. Monte Carlo 穩健性（對逐筆交易報酬 bootstrap 重抽）
    輸出 ROI / MDD 的分位數分佈與獲利機率，量化「單一 equity curve 的運氣成分」。
+   這裡的 MDD 只看平倉結算點，不含持倉期間浮虧，不可與回測報表的逐日 MDD 直接比較。
 
 常態分配 CDF / 逆函數以 math.erf + Acklam 近似自實作，避免引入 scipy 依賴。
 """
@@ -150,8 +151,11 @@ def deflated_sharpe_ratio(returns: Sequence[float],
 
 
 # ── Monte Carlo 穩健性 ──────────────────────────────────────────────
+MDD_BASIS = "平倉結算點回撤（不含持倉浮虧）"
+
+
 def _equity_path_stats(pnl_fracs: np.ndarray, initial: float):
-    """依序複利逐筆報酬，回傳 (roi_pct, mdd_pct)。"""
+    """依序複利逐筆報酬，回傳 (roi_pct, mdd_pct)。mdd 只在平倉點取樣，不含持倉浮虧。"""
     equity = initial
     peak = initial
     max_dd = 0.0
@@ -175,12 +179,14 @@ def monte_carlo_trades(trade_pnl_pcts: Sequence[float],
     n_sims          模擬次數（產業常用 1,000–5,000）
     skip_frac       每次模擬隨機跳過的交易比例（測訊號依賴；0=純 bootstrap）
     回傳 roi_pct / mdd_pct 的 p5/p25/p50/p75/p95 與 prob_profit。
+    mdd_pct 是「平倉結算點回撤（不含持倉浮虧）」：輸入只有每筆的最終報酬，持倉中跌多深看不到，
+    必然小於等於真實回撤。顯示時請連同 mdd_basis 一起標示。
     """
     pnl = _clean(trade_pnl_pcts) / 100.0   # → 小數
     n = len(pnl)
     if n == 0:
         return {"n_trades": 0, "n_sims": 0, "roi_pct": None,
-                "mdd_pct": None, "prob_profit": None}
+                "mdd_pct": None, "mdd_basis": MDD_BASIS, "prob_profit": None}
     rng = np.random.default_rng(seed)
     keep = max(1, int(round(n * (1.0 - skip_frac))))
     rois = np.empty(n_sims)
@@ -201,5 +207,6 @@ def monte_carlo_trades(trade_pnl_pcts: Sequence[float],
         "skip_frac":   skip_frac,
         "roi_pct":     _pcts(rois),
         "mdd_pct":     _pcts(mdds),
+        "mdd_basis":   MDD_BASIS,
         "prob_profit": round(float(np.mean(rois > 0)), 4),
     }

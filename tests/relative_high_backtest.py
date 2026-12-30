@@ -23,17 +23,11 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import warnings; warnings.filterwarnings("ignore")
-import logging; logging.disable(logging.CRITICAL)
 import numpy as np
 import pandas as pd
-import requests, urllib3
-urllib3.disable_warnings()
 
-from service.market_data import fetch_market_data
-from service.onchain import fetch_aux_history
-from core.indicators import calculate_technical_indicators, calculate_ahr999
-from core.bear_bottom import calculate_bear_bottom_indicators
 from core.relative_high import _score_technical, annualize_funding, FUNDING_ANN_YELLOW, FUNDING_ANN_RED
+from tests.radar_eval_standard import LEAD
 
 DROP_THRESH = -0.18      # 60 天內回撤門檻
 HORIZON = 60
@@ -89,7 +83,93 @@ def fng_score(v):
     return 0
 
 
+def find_swing_tops(high, close, order: int = ORDER,
+                    lookahead: int = LOOKAHEAD_LABEL,
+                    drop_thresh: float = DROP_THRESH) -> list:
+    """標記相對高點：剔除尾端不足 lookahead 日前瞻窗的候選日，避免未走完行情漏標（C1-5）。"""
+    high = np.asarray(high, float)
+    close = np.asarray(close, float)
+    n = len(close)
+    tops = []
+    end = min(n - order, n - lookahead)
+    for i in range(order, end):
+        w = high[i - order:i + order + 1]
+        if np.isfinite(high[i]) and np.isfinite(close[i]) and close[i] > 0:
+            if high[i] == np.nanmax(w) and (w == high[i]).sum() == 1:
+                fut = close[i + 1:i + lookahead + 1]
+                if len(fut) >= lookahead and np.isfinite(fut).any() and (np.nanmin(fut) / close[i] - 1) <= drop_thresh:
+                    tops.append(i)
+    return tops
+
+
+def split_pos_neg_temporal(index, pos_idx, fund_start, order: int = ORDER,
+                           lookahead: int = LOOKAHEAD_LABEL, far_days: int = 45,
+                           embargo: int = LOOKAHEAD_LABEL, train_cut_idx=None,
+                           seed: int = 42) -> dict:
+    """單一日曆切點 + embargo 同時切分正負樣本，且 train 負樣本不偷看切點後轉折（C1-7）。"""
+    n = len(index)
+    valid_end = min(n - order, n - lookahead)
+    era_idx = [k for k in range(order, max(order, valid_end)) if index[k] >= fund_start]
+    fit_pos = sorted(i for i in pos_idx if order <= i < valid_end and index[i] >= fund_start)
+    if not era_idx:
+        return {"era_idx": [], "fit_pos": fit_pos, "train_cut_idx": 0, "test_start_idx": 0,
+                "tr_pos": [], "te_pos": [], "tr_neg": [], "te_neg": [], "neg_idx": []}
+    if train_cut_idx is None:
+        if len(era_idx) > embargo:
+            train_cut_idx = era_idx[(len(era_idx) - embargo) // 2]
+        else:
+            train_cut_idx = era_idx[len(era_idx) // 2]
+    test_start_idx = train_cut_idx + embargo
+
+    tr_pos = [i for i in fit_pos if i < train_cut_idx]
+    te_pos = [i for i in fit_pos if i >= test_start_idx]
+
+    tr_neg_pool = [k for k in era_idx if k < train_cut_idx
+                   and all(abs(k - t) > far_days for t in tr_pos)]
+    te_neg_pool = [k for k in era_idx if k >= test_start_idx
+                   and all(abs(k - t) > far_days for t in fit_pos)]
+
+    rng_tr = np.random.default_rng(seed)
+    rng_te = np.random.default_rng(seed + 1)
+    n_tr_neg = min(len(tr_pos) * 2, len(tr_neg_pool))
+    n_te_neg = min(len(te_pos) * 2, len(te_neg_pool))
+    tr_neg = sorted(int(x) for x in rng_tr.choice(tr_neg_pool, size=n_tr_neg, replace=False)) if n_tr_neg else []
+    te_neg = sorted(int(x) for x in rng_te.choice(te_neg_pool, size=n_te_neg, replace=False)) if n_te_neg else []
+    return {
+        "era_idx": era_idx,
+        "fit_pos": fit_pos,
+        "train_cut_idx": int(train_cut_idx),
+        "test_start_idx": int(test_start_idx),
+        "tr_pos": tr_pos,
+        "te_pos": te_pos,
+        "tr_neg": tr_neg,
+        "te_neg": te_neg,
+        "neg_idx": tr_neg + te_neg,
+    }
+
+
+def prewarn_window_bounds(center: int, n: int, lead: int = LEAD, grace: int = 0) -> tuple:
+    """逃頂預警視窗 [center - lead, center]，對齊 radar_eval_standard，禁納頂後遲到分數（C1-7）。"""
+    return max(0, center - lead), min(n - 1, center + grace)
+
+
+def window_max_from_series(comp_scores, center: int, lead: int = LEAD, grace: int = 0) -> float:
+    """取預警視窗 [center - lead, center + grace] 內的最高複合分（C1-7）。"""
+    arr = np.asarray(comp_scores, float)
+    lo, hi = prewarn_window_bounds(center, len(arr), lead=lead, grace=grace)
+    seg = arr[lo:hi + 1]
+    return float(np.nanmax(seg)) if len(seg) and np.isfinite(seg).any() else float("nan")
+
+
 def main():
+    import logging; logging.disable(logging.CRITICAL)
+    import requests, urllib3
+    urllib3.disable_warnings()
+    from service.market_data import fetch_market_data
+    from service.onchain import fetch_aux_history
+    from core.indicators import calculate_technical_indicators, calculate_ahr999
+    from core.bear_bottom import calculate_bear_bottom_indicators
+
     print("載入資料 …")
     btc, _ = fetch_market_data()
     btc = calculate_technical_indicators(btc)
@@ -120,28 +200,19 @@ def main():
     high = btc["high"].values.astype(float)
     close = btc["close"].values.astype(float)
     n = len(btc)
-    tops = []
-    for i in range(ORDER, n - ORDER):
-        w = high[i - ORDER:i + ORDER + 1]
-        if high[i] == np.nanmax(w) and (w == high[i]).sum() == 1:
-            fut = close[i + 1:i + LOOKAHEAD_LABEL + 1]
-            if len(fut) and (fut.min() / close[i] - 1) <= DROP_THRESH:
-                tops.append(i)
+    tops = find_swing_tops(high, close)
     top_dates = [btc.index[i] for i in tops]
 
-    # 僅取資金費率時代（2021+）做可擬合集合
+    # 僅取資金費率時代（2021+）做可擬合集合，並以單一日曆切點 + 60 日 embargo 同時切分正負樣本（C1-7）
     fund_start = fund_daily.index.min() if not fund_daily.empty else pd.Timestamp("2021-01-01")
-    fit_tops = [i for i in tops if btc.index[i] >= fund_start]
+    sp = split_pos_neg_temporal(btc.index, tops, fund_start)
+    fit_tops = sp["fit_pos"]
+    tr_tops, te_tops = sp["tr_pos"], sp["te_pos"]
+    tr_neg_idx, te_neg_idx = sp["tr_neg"], sp["te_neg"]
+    neg_idx = sp["neg_idx"]
     print(f"全期相對高點 {len(tops)} 個；資金費率時代(>= {fund_start.date()}) {len(fit_tops)} 個（可擬合）")
-
-    # 負樣本：距任何頂 ≥45 天的隨機日（資金費率時代）
-    rng = np.random.default_rng(42)
-    era_idx = [k for k in range(n) if btc.index[k] >= fund_start and ORDER <= k < n - ORDER]
-    top_set = set(fit_tops)
-    def far_from_top(k):
-        return all(abs(k - t) > 45 for t in fit_tops)
-    neg_pool = [k for k in era_idx if far_from_top(k)]
-    neg_idx = list(rng.choice(neg_pool, size=min(len(fit_tops) * 2, len(neg_pool)), replace=False))
+    if not tr_tops or not tr_neg_idx:
+        print("train 樣本不足，無法擬合。"); return
 
     # 計算特徵
     def feats_at(k):
@@ -153,24 +224,22 @@ def main():
         gs = fng_score(fng_map.get(d, np.nan))
         return fs, tech, gs
 
-    pos_feats = [feats_at(k) for k in fit_tops]
-    neg_feats = [feats_at(k) for k in neg_idx]
-    P = np.array(pos_feats, float); N = np.array(neg_feats, float)
+    tr_p = np.array([feats_at(k) for k in tr_tops], float).reshape(-1, 3)
+    te_p = np.array([feats_at(k) for k in te_tops], float).reshape(-1, 3)
+    tr_n = np.array([feats_at(k) for k in tr_neg_idx], float).reshape(-1, 3)
+    te_n = np.array([feats_at(k) for k in te_neg_idx], float).reshape(-1, 3)
+    P = np.vstack([tr_p, te_p]) if (len(tr_p) or len(te_p)) else np.empty((0, 3))
+    N = np.vstack([tr_n, te_n]) if (len(tr_n) or len(te_n)) else np.empty((0, 3))
 
     print("\n=== 各維度單獨判別力（AUC，>0.5 表示頂部分數較高）===")
     for j, name in enumerate(["資金費率(0-20)", "技術衰竭(0-25)", "F&G(0-15→實10)"]):
         a = auc(P[:, j].tolist(), N[:, j].tolist())
         print(f"  {name:18s} 頂均 {P[:,j].mean():5.1f} / 非頂均 {N[:,j].mean():5.1f}  AUC={a:.3f}")
 
-    # 時間序切分 train/test
-    order_pos = np.argsort([btc.index[k] for k in fit_tops])
-    half = len(order_pos) // 2
-    tr_p = P[order_pos[:half]]; te_p = P[order_pos[half:]]
-    # 負樣本也時間切
-    order_neg = np.argsort([btc.index[k] for k in neg_idx])
-    hn = len(order_neg) // 2
-    tr_n = N[order_neg[:hn]]; te_n = N[order_neg[hn:]]
-    print(f"\n切分：train 頂 {len(tr_p)}/非頂 {len(tr_n)}；test 頂 {len(te_p)}/非頂 {len(te_n)}")
+    cut_dt = btc.index[sp["train_cut_idx"]].date()
+    te_dt = btc.index[min(sp["test_start_idx"], n - 1)].date()
+    print(f"\n切分（train < {cut_dt}；embargo {LOOKAHEAD_LABEL} 日；test >= {te_dt}）："
+          f"train 頂 {len(tr_p)}/非頂 {len(tr_n)}；test 頂 {len(te_p)}/非頂 {len(te_n)}")
 
     # grid search 三維相對權重（步長 0.1，和=1），最大化 train 複合 AUC
     def composite(arr, w):
@@ -202,25 +271,27 @@ def main():
         "擬合權重未顯著優於專家權重（樣本小），維持現行專家權重較穩健。"))
     print("註：OI / ETF / 總經未納入擬合（歷史不足／需發布行事曆），維持專家權重。")
 
-    # ── 窗口式評估：頂部附近 [-3,+20] 天窗口「最高複合分」是否能預警 ──────────────
-    # 逐日打分對「技術背離」不公（確認延遲），實務用途是「頂部附近窗口內有無預警」。
-    print("\n=== 窗口式評估（頂部前後 [-3,+20] 天取最高複合分，專家相對權重）===")
+    # ── 窗口式評估：對齊 radar_eval_standard 頂側預警視窗 [e-30, e]，並分列 train/test（C1-7）──
+    print(f"\n=== 窗口式評估（頂部前 [-{LEAD}, 0] 天取最高複合分，專家相對權重，分列 train/test）===")
     def window_max_composite(center):
-        lo, hi = max(0, center - 3), min(n - 1, center + 20)
+        lo, hi = prewarn_window_bounds(center, n, lead=LEAD, grace=0)
         best_s = 0.0
         for k in range(lo, hi + 1):
             f = np.array(feats_at(k), float)
             best_s = max(best_s, float(composite(f, exp_w)))
         return best_s
-    pos_win = [window_max_composite(k) for k in fit_tops]
-    neg_win = [window_max_composite(k) for k in neg_idx]
-    win_auc = auc(pos_win, neg_win)
-    print(f"  窗口最高分 頂均 {np.mean(pos_win):.3f} / 非頂均 {np.mean(neg_win):.3f}  AUC={win_auc:.3f}")
-    # 命中率：窗口最高分 >= 門檻（複合 0.45 約對應原始 escape 中段）
-    for thr in (0.35, 0.45, 0.55):
-        hit = np.mean([s >= thr for s in pos_win]) * 100
-        fp  = np.mean([s >= thr for s in neg_win]) * 100
-        print(f"  門檻 {thr:.2f}: 頂部命中率 {hit:.0f}%  非頂誤報率 {fp:.0f}%")
+    for split_name, p_idx, n_idx in (("train", tr_tops, tr_neg_idx), ("test", te_tops, te_neg_idx)):
+        if not p_idx or not n_idx:
+            print(f"  [{split_name}] 樣本不足，略過")
+            continue
+        pos_win = [window_max_composite(k) for k in p_idx]
+        neg_win = [window_max_composite(k) for k in n_idx]
+        win_auc = auc(pos_win, neg_win)
+        print(f"  [{split_name}] 窗口最高分 頂均 {np.mean(pos_win):.3f} / 非頂均 {np.mean(neg_win):.3f}  AUC={win_auc:.3f}")
+        for thr in (0.35, 0.45, 0.55):
+            hit = np.mean([s >= thr for s in pos_win]) * 100
+            fp  = np.mean([s >= thr for s in neg_win]) * 100
+            print(f"    門檻 {thr:.2f}: 頂部命中率 {hit:.0f}%  非頂誤報率 {fp:.0f}%")
     print("  （僅含資金費率/技術/F&G 三維；實際系統再疊加 OI/ETF/SOPR/BTC.D/總經，預警力更高）")
 
 

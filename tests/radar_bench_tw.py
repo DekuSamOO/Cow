@@ -41,7 +41,8 @@ from scipy.stats import spearmanr
 from core.indicators import calculate_technical_indicators
 from core.relative_high_tw import compute_relative_high_tw
 from core.relative_low_tw import compute_relative_low_tw
-from tests.radar_eval_standard import (realized_sigma_h, swing_events, base_rate, auc,
+from scripts.tw_calib_extract import _TDCC_LAG_DAYS, _TDCC_MAX_AGE_DAYS
+from tests.radar_eval_standard import (realized_sigma_h, swing_events, eval_valid_mask, auc,
                                        print_threshold_table, event_window_mask, LEAD)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -71,14 +72,15 @@ def load_stock(con, sid):
     fin_chg = ((mb / mb.shift(1) - 1) * 100).shift(1)
     inst = q["Total_Inst_BuySell"].reindex(df.index).shift(1)
     pe, pb = q["PE"].reindex(df.index), q["PB"].reindex(df.index)
-    # TDCC：週資料 → PiT 前向填補（只用 <= 當日者）
+    # TDCC：週資料，資料日 7 天後才查得到，超過 34 天當缺值（與校準面板同一組常數）
     t = pd.read_sql("select Date, major_pct, retail_pct from tdcc_holding where Stock_ID=?"
                     " order by Date", con, params=(sid,))
     if t.empty:
         tdcc = pd.DataFrame(index=df.index, columns=["major_pct", "retail_pct"], dtype=float)
     else:
-        t["Date"] = pd.to_datetime(t["Date"], format="%Y%m%d")
-        tdcc = t.set_index("Date").reindex(df.index, method="ffill")
+        t["Date"] = pd.to_datetime(t["Date"], format="%Y%m%d") + pd.Timedelta(days=_TDCC_LAG_DAYS)
+        tdcc = t.set_index("Date").reindex(df.index, method="ffill",
+                                           tolerance=pd.Timedelta(days=_TDCC_MAX_AGE_DAYS - _TDCC_LAG_DAYS))
     return df, fin_chg, inst, pe, pb, tdcc
 
 
@@ -138,21 +140,23 @@ def main():
         df, fin_chg, inst, pe, pb, tdcc = loaded
         sc = replay(df, fin_chg, inst, pe, pb, tdcc)
         close = df["close"].reindex(sc.index)
-        sig = realized_sigma_h(close)
+        sig = realized_sigma_h(df["close"]).reindex(sc.index)   # 先用完整歷史暖機再對齊
         n = len(sc)
         f120 = fwd_ret(close.values, 120)
         rec = {}
         for col, is_top in (("top", True), ("low", False)):
             s = sc[col].values.astype(float)
             ev = swing_events(close.values, is_top, sigma_h=sig.values)
-            win = event_window_mask(ev, n, is_top)
+            valid = eval_valid_mask(n, sig.values) & np.isfinite(s)
+            win = event_window_mask(ev, n, is_top) & valid
             far = np.array([min((abs(i - e) for e in ev), default=999) > LEAD
-                            for i in range(n)]) if ev else np.ones(n, bool)
+                            for i in range(n)]) & valid if ev else valid
+            ev = [e for e in ev if valid[e]]
             a = auc(s[win], s[far]) if ev else float("nan")
             ok = np.isfinite(s) & np.isfinite(f120)
             r, p = spearmanr(s[ok], f120[ok]) if ok.sum() > 50 else (np.nan, np.nan)
-            rec[col] = {"n_days": n, "n_events": len(ev), "auc": None if not np.isfinite(a) else round(a, 3),
-                        "base_rate": None if ev == [] else round(base_rate(ev, n, is_top), 4),
+            rec[col] = {"n_days": int(valid.sum()), "n_events": len(ev), "auc": None if not np.isfinite(a) else round(a, 3),
+                        "base_rate": None if ev == [] else round(float(win.sum() / valid.sum()), 4),
                         "regime_r": None if not np.isfinite(r) else round(float(r), 3),
                         "regime_p": None if not np.isfinite(p) else float(p),
                         "event_median": float(np.median(s[ev])) if ev else None,
@@ -187,11 +191,12 @@ def main():
     print("【台股 合併全標的：門檻決策品質】")
     for col, side, is_top, ths in (("top", "逃頂", True, [15, 30, 45, 55, 65, 75]),
                                    ("low", "抄底", False, [15, 30, 45, 55, 65, 75])):
-        all_s, all_ev, off = [], [], 0
+        all_s, all_ev, all_valid, off = [], [], [], 0
         for sid, (sc, close, sig) in per_stock.items():
             s = sc[col].values.astype(float)
             ev = swing_events(close.values, is_top, sigma_h=sig.values)
             all_s.append(s)
+            all_valid.append(eval_valid_mask(len(s), sig.values))
             all_ev += [e + off for e in ev]
             off += len(s)
         if not all_s:
@@ -199,7 +204,8 @@ def main():
         s_cat = np.concatenate(all_s)
         print()
         r = print_threshold_table("%s（%d 檔合併）" % (side, len(per_stock)),
-                                  s_cat, all_ev, is_top, ths)
+                                  s_cat, all_ev, is_top, ths,
+                                  valid_mask=np.concatenate(all_valid))
         out["_merged_%s" % col] = r
 
     con.close()

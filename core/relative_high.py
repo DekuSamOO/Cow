@@ -223,7 +223,8 @@ def _score_technical(row, df) -> dict:
 
 def _score_onchain(etf_summary, sopr, mvrv_z=None) -> dict:
     """鏈上派發（max 26）= ETF 連續淨流出(12) + SOPR 飆高(8) + MVRV-Z 過熱(6)。
-    ETF/SOPR 未擬合；MVRV-Z 2026-07 已驗證（AUC 0.592，見 WEIGHTS 上方註解）。"""
+    ETF/SOPR 未擬合；MVRV-Z 原始值 AUC 0.592（2026-07，見 WEIGHTS 上方註解），
+    但換成現行 ≥3/≥5/≥7 階梯只有 0.486（2026-08-25 全面稽核）。"""
     # ETF 連續淨流出天數（筆記：連續 13 天淨流出為強訊號）
     if not etf_summary or etf_summary.get("n", 0) == 0:
         e_s, e_lbl, e_val = 0, "⚪ 無資料", "—"
@@ -262,7 +263,7 @@ def _score_onchain(etf_summary, sopr, mvrv_z=None) -> dict:
         "value": f"ETF {e_val}｜SOPR {s_val}｜MVRV-Z {m_val}",
         "score": e_s + s_s + m_s, "max": WEIGHTS["onchain"],
         "label": f"ETF {e_lbl}；SOPR {s_lbl}；MVRV-Z {m_lbl}",
-        "note": "⚠️ ETF/SOPR 未擬合；MVRV-Z 已驗證(AUC 0.592，2026-07)",
+        "note": "⚠️ ETF/SOPR 未擬合；MVRV-Z 弱：現行階梯 AUC 0.486、2.2% 日子觸發（原始值 0.592）",
         "sub": {"etf_consecutive_outflow": (etf_summary or {}).get("consecutive_outflow_days"),
                 "mvrv_z": (None if _nan(mvrv_z) else float(mvrv_z)), "mvrv_z_score": m_s,
                 "etf_score": e_s, "sopr": (None if _nan(sopr) else float(sopr)),

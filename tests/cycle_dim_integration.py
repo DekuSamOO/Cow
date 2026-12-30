@@ -37,7 +37,7 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from core.pit_ladder import percentile_score
-from tests.radar_eval_standard import (realized_sigma_h, swing_events, auc,
+from tests.radar_eval_standard import (realized_sigma_h, swing_events, eval_valid_mask, auc,
                                        event_window_mask, threshold_metrics, base_rate, LEAD)
 
 SUB = {"r_sma1400": 20, "dist_ath": 8}      # 合計 28
@@ -78,25 +78,27 @@ def fwd(c: np.ndarray, h: int) -> np.ndarray:
 
 
 def evaluate(sid, close: pd.Series, old_top: pd.Series):
-    """回傳 (舊 AUC, 新 AUC, 舊體制r, 新體制r, 事件, 新分數, 舊分數)。"""
+    """回傳 (舊 AUC, 新 AUC, 舊體制r, 新體制r, 事件, 新分數, 舊分數, 可評估遮罩)。"""
     idx = old_top.index
-    close = close.reindex(idx)
+    # 波動率與週期分數都先用完整歷史暖機再對齊
+    sig = realized_sigma_h(close).reindex(idx)
     cyc = cycle_series(close).reindex(idx).fillna(0)
+    close = close.reindex(idx)
     new = (old_top * KEEP_SCALE + cyc).round().clip(0, 100)
-    sig = realized_sigma_h(close)
     ev = swing_events(close.values, True, sigma_h=sig.values)
     n = len(idx)
     if len(ev) < 4:
         return None
-    win = event_window_mask(ev, n, True)
-    far = np.array([min((abs(i - e) for e in ev), default=999) > LEAD for i in range(n)])
+    valid = eval_valid_mask(n, sig.values)
+    win = event_window_mask(ev, n, True) & valid
+    far = np.array([min((abs(i - e) for e in ev), default=999) > LEAD for i in range(n)]) & valid
     f = fwd(close.values, FWD_TD)
     a_old = auc(old_top.values[win], old_top.values[far])
     a_new = auc(new.values[win], new.values[far])
     ok = np.isfinite(f)
     r_old = spearmanr(old_top.values[ok], f[ok])[0]
     r_new = spearmanr(new.values[ok], f[ok])[0]
-    return a_old, a_new, r_old, r_new, ev, new, old_top
+    return a_old, a_new, r_old, r_new, ev, new, old_top, valid
 
 
 def run_market(label, data, thresholds):
@@ -106,17 +108,18 @@ def run_market(label, data, thresholds):
     print("  %-8s %-8s %-11s %-11s %-11s %-11s %s"
           % ("標的", "事件數", "舊 AUC", "新 AUC", "ΔAUC", "舊體制r", "新體制r"))
     A_old, A_new, R_old, R_new = [], [], [], []
-    cat_s_new, cat_s_old, cat_ev, off = [], [], [], 0
+    cat_s_new, cat_s_old, cat_ev, cat_valid, off = [], [], [], [], 0
     for sid, (close, old_top) in data.items():
         res = evaluate(sid, close, old_top)
         if res is None:
             print("  %-8s 事件<4，跳過" % sid); continue
-        a_o, a_n, r_o, r_n, ev, new, old = res
+        a_o, a_n, r_o, r_n, ev, new, old, valid = res
+        cat_valid.append(valid)
         A_old.append(a_o); A_new.append(a_n); R_old.append(r_o); R_new.append(r_n)
         cat_s_new.append(new.values); cat_s_old.append(old.values)
         cat_ev += [e + off for e in ev]; off += len(new)
         print("  %-8s %-8d %-11.3f %-11.3f %-11s %-11.3f %.3f"
-              % (sid, len(ev), a_o, a_n, "%+.3f" % (a_n - a_o), r_o, r_n))
+              % (sid, sum(bool(valid[e]) for e in ev), a_o, a_n, "%+.3f" % (a_n - a_o), r_o, r_n))
     if not A_old:
         return None
     print("  %-8s %-8s %-11.3f %-11.3f %-11s %-11.3f %.3f"
@@ -124,14 +127,15 @@ def run_market(label, data, thresholds):
              "%+.3f" % (np.median(A_new) - np.median(A_old)),
              np.median(R_old), np.median(R_new)))
     s_new = np.concatenate(cat_s_new); s_old = np.concatenate(cat_s_old)
+    vm = np.concatenate(cat_valid)
     print()
-    print("  合併門檻表（隨機基準 %.0f%%）" % (base_rate(cat_ev, len(s_new), True) * 100))
+    print("  合併門檻表（隨機基準 %.0f%%）" % (base_rate(cat_ev, len(s_new), True, valid_mask=vm) * 100))
     print("  %-8s %-9s %-9s %-9s %-9s %s"
           % ("門檻", "舊觸發", "舊 lift", "新觸發", "新 lift", "新 recall"))
     best_new_lift = 0.0
     for (t, nf_o, p_o, l_o, r_o_, _, _, _), (t2, nf_n, p_n, l_n, r_n_, _, c_n, ne) in zip(
-            threshold_metrics(s_old, cat_ev, True, thresholds),
-            threshold_metrics(s_new, cat_ev, True, thresholds)):
+            threshold_metrics(s_old, cat_ev, True, thresholds, valid_mask=vm),
+            threshold_metrics(s_new, cat_ev, True, thresholds, valid_mask=vm)):
         if np.isfinite(l_n):
             best_new_lift = max(best_new_lift, l_n)
         print("  %-8d %-9d %-9s %-9d %-9s %s"
@@ -153,7 +157,7 @@ def tw_data():
             continue
         df, fin_chg, inst, pe, pb, tdcc = loaded
         sc = replay(df, fin_chg, inst, pe, pb, tdcc)
-        out[sid] = (df["close"].reindex(sc.index), sc["top"].astype(float))
+        out[sid] = (df["close"], sc["top"].astype(float))
         print("    %s ok" % sid)
     con.close()
     return out
@@ -165,7 +169,7 @@ def us_data():
     for t, df in load_us_prices(["SPY", "QQQ", "AAPL", "NVDA", "MSFT", "AMZN",
                                  "GOOGL", "META"]).items():
         sc = replay_us(df)
-        out[t] = (df["close"].reindex(sc.index), sc["top"].astype(float))
+        out[t] = (df["close"], sc["top"].astype(float))
         print("    %s ok" % t)
     return out
 

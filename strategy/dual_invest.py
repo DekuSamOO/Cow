@@ -175,6 +175,8 @@ def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
     經使用者拍板**維持**。實證權利金懸崖——僅激進檔賺真權利金（SELL_HIGH~25.6%/BUY_LOW~10.4%），
     中性/保守貼 APY 地板~5%（太價外）。偏保守權重＝把雙幣當「紀律性買低賣高」工具而非收益工具，
     少被行權、保部位為刻意取捨（非未擬合疏漏）。要改偏好重跑 calib 即可。
+    ⚠ 2026-12-30 口徑修正，尚未重跑：當時行權率以盤中觸價判定、也沒排除週末與空頭，會高估；
+    校準腳本已改看到期日收盤並套同一組濾網。上面的權利金數字也是當時的樣本。
     """
     atr = row['ATR']
     close = row['close'] if price is None else float(price)
@@ -284,7 +286,7 @@ def run_dual_investment_backtest(
       - 在 IDLE 狀態中，若 curr_time < cooldown_end_time 則跳過開單
     ─────────────────────────────────────────────────────────────────
 
-    返回: trade_log DataFrame
+    返回: trade_log DataFrame；最後一列若是 Action="MarkToMarket"，是期末按收盤價重估的權益，不是交易
     """
     if df.empty:
         return pd.DataFrame()
@@ -311,7 +313,7 @@ def run_dual_investment_backtest(
     cooldown_end_time = None
 
     indices = daily.index
-    for i in range(len(indices) - 1):
+    for i in range(len(indices)):      # 含最後一列：當天到期的單要結算（到期日超出資料的本來就不開）
         curr_time = indices[i]
         curr_row = daily.loc[curr_time]
 
@@ -424,5 +426,16 @@ def run_dual_investment_backtest(
                 "Type": product_type, "Note": f"開單 {product_type}", "Color": "blue",
                 "Equity_BTC": equity_btc, "Step_Y": strike_price,
             })
+
+    # 期末重估：空手觀望到結束時，最後一筆紀錄可能是幾週前，持有 USDT 換算的 BTC 權益已經不同
+    if trade_log and trade_log[-1]["Time"] < indices[-1]:
+        last_close = daily['close'].iloc[-1]
+        trade_log.append({
+            "Action": "MarkToMarket", "Time": indices[-1], "Fixing": last_close,
+            "Strike": np.nan, "Asset": current_asset, "Balance": balance,
+            "Note": "期末按收盤價重估（非交易）", "Color": "gray",
+            "Equity_BTC": balance if current_asset == "BTC" else balance / last_close,
+            "Step_Y": np.nan,
+        })
 
     return pd.DataFrame(trade_log)

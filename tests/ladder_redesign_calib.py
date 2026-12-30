@@ -16,11 +16,12 @@ tests/ladder_redesign_calib.py
   分數 = round(該子項配分 x 比例)，與現行絕對階梯**取大值**
   （保留「跌破 200 週均」「MVRV-Z>=7」這類跨時代的結構意義）。
 
-收案門檻（每個子項獨立判定，不整批採用）：
-  重訂版必須在 **train 與 holdout 都** 贏現行版，才採用該子項；只贏一邊＝不採用。
+收案門檻（2026-12-30 口徑修正：移除逐項看 holdout 篩選）：
+  1. 子集挑選**僅看 train**（`n_tr > c_tr` 即入選候選包），不讓 holdout 參與逐項剔除。
+  2. 鎖定 train 入選子集後，於 holdout 做**單次整體驗收**（檢驗入選子集 holdout 平均 ΔAUC > 0）。
 
 樣本與 AUC 沿用 funding_threshold_calib 既有方法論（H=60、ORDER=10、MOVE=0.18、seed=0），
-並已修正「未來窗不足 60 日不標記」。
+並已修正「未來窗不足 60 日不標記」與「先依 TRAIN_END 切分再各自標記事件與抽負樣本」。
 """
 import os
 import sys
@@ -53,7 +54,7 @@ CANDIDATES = [
 # ── 改動前的絕對階梯「凍結快照」（2026-08-25 獨立檢核 🟠 No.3）────────────────
 # 為什麼要凍結：本腳本原本從 radar_subitem_audit.build_scores() 取「現行」基準，
 # 但那支呼叫的是產品函式 —— 改動落地後 `cur` 就等於 `hyb`，決策依據自己把自己洗掉，
-# 「11 項採用 3 項」再也重現不出來。基準必須是**改動前那一刻**的階梯，且不隨產品碼變動。
+# 「11 項採用 3 項」（2026-12-30 口徑修正，尚未重跑）再也重現不出來。基準必須是**改動前那一刻**的階梯，且不隨產品碼變動。
 # 下列階梯抄自 commit aaca4cd 的 core/relative_low.py 與 core/relative_high.py。
 FROZEN_LADDERS = {
     "T_rsi":      (lambda v: 7 if v >= 80 else 5 if v >= 75 else 3 if v >= 70 else 0),
@@ -97,68 +98,157 @@ def rolling_scores(raw, max_pts, high_extreme):
     return out
 
 
+def split_swings_and_negatives(high, low, close, index_vals, train_end=TRAIN_END,
+                               swings_fn=None, order=None, seed=0):
+    """先依 train_end 切分 train / holdout，再各自獨立標記頂底與抽負樣本，防止跨切點價格與排除窗洩漏。"""
+    if swings_fn is None:
+        swings_fn = A.swings
+    if order is None:
+        order = A.ORDER
+    n = len(close)
+    tail = max(order, A.H)      # 負樣本也要有完整 H 日前瞻窗，否則段尾「還不知道」會被當成負樣本
+    split = int(np.searchsorted(index_vals, np.datetime64(train_end)))
+    split = max(0, min(split, n))
+
+    # Train 區間 [0, split)：僅傳入切點前價格，未來窗與極值窗不跨入 holdout
+    tops_tr = list(swings_fn(high[:split], close[:split], split, True)) if split > 0 else []
+    bots_tr = list(swings_fn(low[:split], close[:split], split, False)) if split > 0 else []
+    rng_tr = np.random.default_rng(seed)
+    rr_tr = range(order, max(order, split - tail))
+    pool_tp_tr = [k for k in rr_tr if all(abs(k - t) > 30 for t in tops_tr)]
+    ntp_tr = (list(rng_tr.choice(pool_tp_tr, size=min(len(tops_tr) * 3, len(pool_tp_tr)), replace=False))
+              if (tops_tr and pool_tp_tr) else [])
+    pool_bt_tr = [k for k in rr_tr if all(abs(k - t) > 30 for t in bots_tr)]
+    nbt_tr = (list(rng_tr.choice(pool_bt_tr, size=min(len(bots_tr) * 3, len(pool_bt_tr)), replace=False))
+              if (bots_tr and pool_bt_tr) else [])
+
+    # Holdout 區間 [split, n)：獨立標記後平移回全域索引，負樣本僅在 holdout 內抽取
+    n_ho = n - split
+    tops_ho = [split + k for k in swings_fn(high[split:], close[split:], n_ho, True)] if n_ho > 0 else []
+    bots_ho = [split + k for k in swings_fn(low[split:], close[split:], n_ho, False)] if n_ho > 0 else []
+    rng_ho = np.random.default_rng(seed + 1)
+    rr_ho = range(split + order, max(split + order, n - tail))
+    pool_tp_ho = [k for k in rr_ho if all(abs(k - t) > 30 for t in tops_ho)]
+    ntp_ho = (list(rng_ho.choice(pool_tp_ho, size=min(len(tops_ho) * 3, len(pool_tp_ho)), replace=False))
+              if (tops_ho and pool_tp_ho) else [])
+    pool_bt_ho = [k for k in rr_ho if all(abs(k - t) > 30 for t in bots_ho)]
+    nbt_ho = (list(rng_ho.choice(pool_bt_ho, size=min(len(bots_ho) * 3, len(pool_bt_ho)), replace=False))
+              if (bots_ho and pool_bt_ho) else [])
+
+    return {
+        "split": split,
+        "tops_tr": tops_tr, "bots_tr": bots_tr, "ntp_tr": ntp_tr, "nbt_tr": nbt_tr,
+        "tops_ho": tops_ho, "bots_ho": bots_ho, "ntp_ho": ntp_ho, "nbt_ho": nbt_ho,
+    }
+
+
+def trigger_rate_pct(scores, mask) -> float:
+    """以傳入基準序列（如凍結基準 cur）計算觸發率 %，避免誤讀已落地改後的 sc[col]。"""
+    arr = np.asarray(scores, dtype=float)
+    m = np.asarray(mask, dtype=bool)
+    denom = max(int(np.sum(m)), 1)
+    return float(np.sum((arr > 0) & m)) / denom * 100.0
+
+
+def evaluate_candidate(cur, new, mask, ev_tr, nev_tr, ev_ho, nev_ho, auc_fn=None):
+    """評估單一子項：僅依 train AUC (n_tr > c_tr) 決定入選子集，不讓 holdout 參與逐項篩選。"""
+    if auc_fn is None:
+        auc_fn = A.auc
+    cur = np.asarray(cur, dtype=float)
+    new = np.asarray(new, dtype=float)
+    mask = np.asarray(mask, dtype=bool)
+    hyb = np.maximum(cur, new)
+
+    def _a(sel, ev, nev):
+        return auc_fn([sel[i] for i in ev if mask[i]],
+                      [sel[i] for i in nev if mask[i]])
+
+    c_tr, n_tr = _a(cur, ev_tr, nev_tr), _a(hyb, ev_tr, nev_tr)
+    c_ho, n_ho = _a(cur, ev_ho, nev_ho), _a(hyb, ev_ho, nev_ho)
+    r_tr, r_ho = _a(new, ev_tr, nev_tr), _a(new, ev_ho, nev_ho)
+    f_cur = trigger_rate_pct(cur, mask)
+    f_new = trigger_rate_pct(hyb, mask)
+    f_rep = trigger_rate_pct(new, mask)
+    win_tr = bool((not np.isnan(n_tr)) and (not np.isnan(c_tr)) and n_tr > c_tr)
+    return {
+        "c_tr": c_tr, "n_tr": n_tr, "c_ho": c_ho, "n_ho": n_ho,
+        "r_tr": r_tr, "r_ho": r_ho,
+        "f_cur": f_cur, "f_new": f_new, "f_rep": f_rep,
+        "win_tr": win_tr,
+        "selected": win_tr,
+    }
+
+
+def verify_holdout_package(results):
+    """對 train 鎖定的入選子集做 holdout 單次整體驗收（不逐項剔除 holdout 落敗項）。"""
+    selected = [r for r in results if r["selected"]]
+    deltas = [
+        float(r["n_ho"] - r["c_ho"])
+        for r in selected
+        if (not np.isnan(r["c_ho"])) and (not np.isnan(r["n_ho"]))
+    ]
+    mean_delta = float(np.mean(deltas)) if deltas else float("nan")
+    passed = bool(deltas and mean_delta > 0.0)
+    return {
+        "selected_count": len(selected),
+        "evaluated_count": len(deltas),
+        "mean_ho_delta": mean_delta,
+        "passed": passed,
+    }
+
+
 def main():
     print("載入與逐日重放 …（沿用 radar_subitem_audit 的資料層）")
     btc, sc = A.build_scores()
     close = btc["close"].values
     high, low = btc["high"].values, btc["low"].values
     n = len(btc)
-    tops = A.swings(high, close, n, True)
-    bots = A.swings(low, close, n, False)
-    rng = np.random.default_rng(0)
-    rr = range(A.ORDER, n - A.ORDER)
-    ntp = list(rng.choice([k for k in rr if all(abs(k - t) > 30 for t in tops)],
-                          size=min(len(tops) * 3, n), replace=False))
-    nbt = list(rng.choice([k for k in rr if all(abs(k - t) > 30 for t in bots)],
-                          size=min(len(bots) * 3, n), replace=False))
-    split = int(np.searchsorted(btc.index.values, np.datetime64(TRAIN_END)))
-    print("樣本 %d 日｜頂 %d／底 %d｜train/holdout 切點 %s"
-          % (n, len(tops), len(bots), TRAIN_END))
+    sp = split_swings_and_negatives(high, low, close, btc.index.values, TRAIN_END)
+    split = sp["split"]
+    print("樣本 %d 日｜train 頂 %d／底 %d｜holdout 頂 %d／底 %d｜切點 %s"
+          % (n, len(sp["tops_tr"]), len(sp["bots_tr"]), len(sp["tops_ho"]), len(sp["bots_ho"]), TRAIN_END))
     print("級距：高極端 P95/90/80/65/50 → 100/75/50/25/10%%；低極端鏡像。視窗 %d 日、min_obs %d"
           % (WINDOW, MIN_OBS))
 
     print("\n" + "=" * 104)
     print("%-16s%-5s%-9s%-9s%-9s%-9s%-9s%-9s  %s"
-          % ("子項", "配分", "現train", "新train", "現hold", "新hold", "現觸發", "新觸發", "判定"))
+          % ("子項", "配分", "現train", "新train", "現hold", "新hold", "現觸發", "新觸發", "train選集"))
     print("=" * 104)
-    adopt, reject, replace_rows = [], [], []
+    adopt, reject, replace_rows, eval_results = [], [], [], []
     for col, rawcol, name, w, is_top, high_ex, flagcol in CANDIDATES:
         mask = sc[flagcol].values if flagcol else np.ones(len(sc), bool)
-        ev, nev = (tops, ntp) if is_top else (bots, nbt)
+        ev_tr, nev_tr = (sp["tops_tr"], sp["ntp_tr"]) if is_top else (sp["bots_tr"], sp["nbt_tr"])
+        ev_ho, nev_ho = (sp["tops_ho"], sp["ntp_ho"]) if is_top else (sp["bots_ho"], sp["nbt_ho"])
         raw_vals = pd.to_numeric(sc[rawcol], errors="coerce").values
         frozen = frozen_current(col, raw_vals)          # 改動前的凍結基準
         cur = frozen if frozen is not None else sc[col].astype(float).values
-        new = rolling_scores(pd.to_numeric(sc[rawcol], errors="coerce").values, w, high_ex)
-        hyb = np.maximum(cur, new)
-
-        def a(sel, lo, hi):
-            return A.auc([sel[i] for i in ev if mask[i] and lo <= i < hi],
-                         [sel[i] for i in nev if mask[i] and lo <= i < hi])
-        c_tr, n_tr = a(cur, 0, split), a(hyb, 0, split)
-        c_ho, n_ho = a(cur, split, n), a(hyb, split, n)
-        f_cur = float((sc[col].where(mask) > 0).sum()) / max(int(mask.sum()), 1) * 100
-        f_new = float(np.sum((hyb > 0) & mask)) / max(int(mask.sum()), 1) * 100
+        new = rolling_scores(raw_vals, w, high_ex)
+        res = evaluate_candidate(cur, new, mask, ev_tr, nev_tr, ev_ho, nev_ho)
+        eval_results.append(res)
+        c_tr, n_tr, c_ho, n_ho = res["c_tr"], res["n_tr"], res["c_ho"], res["n_ho"]
+        f_cur, f_new = res["f_cur"], res["f_new"]
         # 取大值救不了「永遠滿分」的子項（max 恆等於絕對值）→ 另記純分位（取代）版
-        r_tr, r_ho = a(new, 0, split), a(new, split, n)
-        replace_rows.append((name, w, c_tr, r_tr, c_ho, r_ho, f_cur,
-                             float(np.sum((new > 0) & mask)) / max(int(mask.sum()), 1) * 100))
-        win_tr = (not np.isnan(n_tr)) and (not np.isnan(c_tr)) and n_tr > c_tr
-        win_ho = (not np.isnan(n_ho)) and (not np.isnan(c_ho)) and n_ho > c_ho
-        if win_tr and win_ho:
-            vd = "✅ 採用"
+        replace_rows.append((name, w, c_tr, res["r_tr"], c_ho, res["r_ho"], f_cur, res["f_rep"]))
+        if res["selected"]:
+            vd = "✅ train入選"
             adopt.append((name, w, c_tr, n_tr, c_ho, n_ho))
         else:
-            vd = "❌ 不採用（%s）" % ("僅 train 贏" if win_tr else "僅 holdout 贏" if win_ho else "兩邊都沒贏")
+            vd = "❌ train未過"
             reject.append((name, vd))
         print("%-18s%-5d%-11.3f%-11.3f%-11.3f%-11.3f%-9.1f%-9.1f  %s"
               % (name, w, c_tr, n_tr, c_ho, n_ho, f_cur, f_new, vd))
 
-    print("\n採用 %d 項 / 不採用 %d 項" % (len(adopt), len(reject)))
+    ho_pkg = verify_holdout_package(eval_results)
+    print("\ntrain 入選 %d 項 / 未入選 %d 項" % (len(adopt), len(reject)))
     for name, w, c_tr, n_tr, c_ho, n_ho in adopt:
         print("  ✅ %-14s train %.3f→%.3f (%+.3f)｜holdout %.3f→%.3f (%+.3f)"
               % (name, c_tr, n_tr, n_tr - c_tr, c_ho, n_ho, n_ho - c_ho))
     for name, vd in reject:
         print("  ❌ %-14s %s" % (name, vd))
+    print("\n=== Holdout 單次整體驗收（鎖定 train 入選子集 %d 項，不逐項剔除）===" % ho_pkg["selected_count"])
+    print("  holdout 可評項數 %d｜平均 ΔAUC = %+.3f → %s"
+          % (ho_pkg["evaluated_count"], ho_pkg["mean_ho_delta"],
+             "✅ 整包通過" if ho_pkg["passed"] else "❌ 整包未通過"))
 
     print("")
     print("=" * 104)

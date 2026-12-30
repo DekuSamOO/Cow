@@ -8,12 +8,12 @@ tests/relative_low_backtest.py
 
 方法（對齊逃頂版已拍板決策，反向對稱）：
   1. 標記相對底部：日線 swing low(order=10)，其後 60 天內反彈 ≥18% 為正樣本。
-  2. 僅對「有足夠歷史」的維度回測擬合：
-       - 合約超冷（負資金費率年化，2021+，service/onchain fund_hist）
-       - 技術回穩（底背離 RSI+MACD + RSI 超賣，全期，本檔 tech_low_score）
-       - 情緒恐慌（F&G，2018+，alternative.me 全史）
-       - 長週期深跌（Mayer/200週/冪律，全期日線，本檔 cycle_low_score）← 新第六維
-     onchain(ETF/SOPR) / 總經 因無資料源或需發布行事曆 → **不擬合**，維持專家權重/灰燈。
+  2. 僅對「有足夠歷史」的維度回測擬合（統一呼叫 core.relative_low 正式子評分函式）：
+       - 合約超冷（負資金費率年化 0-10，2021+，service/onchain fund_hist）
+       - 技術回穩（底背離 14 + RSI 絕對∪PiT分位 6 = 0-20，全期）
+       - 情緒恐慌（F&G 絕對∪PiT分位 0-10，2018+，alternative.me 全史）
+       - 長週期深跌（Mayer 13 + 200週均 12 = 0-25，全期日線；冪律子項已於 2026-08-25 移除）
+     onchain(ETF/SOPR/MVRV-Z) 因區間較短另於 validate_unfitted_dims 驗證；macro 已移除。
   3. 樣本切分：時間序前半 train、後半 test（時序資料不洗牌，避免前視）。
   4. 對四個可擬合維度的「相對權重」做 grid search（步長 0.1、和=1，在 train 上最大化 AUC），
      在 test 上驗證 AUC，回報是否優於現行專家權重 → 據此決定六維配重。
@@ -24,23 +24,23 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import warnings; warnings.filterwarnings("ignore")
-import logging; logging.disable(logging.CRITICAL)
 import numpy as np
 import pandas as pd
-import requests, urllib3
-urllib3.disable_warnings()
 
-from service.market_data import fetch_market_data
-from service.onchain import fetch_aux_history
-from core.indicators import calculate_technical_indicators, calculate_ahr999
-from core.bear_bottom import calculate_bear_bottom_indicators
-from core.divergence import detect_bottom_divergence
-from core.relative_high import annualize_funding
+from core.relative_low import (
+    _score_cycle, _score_derivatives_low, _score_technical_low,
+    _score_sentiment_low, compute_relative_low_score,
+    LOW_LEVEL_COOL, LOW_LEVEL_VALUE, LOW_LEVEL_STRONG,
+)
+from tests.radar_eval_standard import LEAD, GRACE
+from tests.relative_high_backtest import split_pos_neg_temporal
 
 RALLY_THRESH = 0.18      # 60 天內反彈門檻（對稱逃頂的 -0.18 回撤）
 HORIZON = 60
 ORDER = 10               # swing low 視窗（相對「重要」低點）
 LOOKAHEAD_LABEL = 60
+FITTABLE_MAXES_LOW = np.array([10.0, 20.0, 10.0, 25.0])
+ONCHAIN_THRESHOLDS_LOW = (LOW_LEVEL_COOL, LOW_LEVEL_VALUE, LOW_LEVEL_STRONG)
 
 
 # ── AUC（Mann-Whitney U）— 與逃頂版同實作 ────────────────────────────────────
@@ -67,77 +67,85 @@ def auc(pos, neg):
     return u / (n1 * n0)
 
 
-# ── 各維度子分數（底部側，鏡像 core/relative_high 反向；專家初版閾值，待擬合驗證）─────
-def funding_low_score(ann):
-    """合約超冷：資金費率年化負值越深分越高（max 20）。"""
-    if ann is None or np.isnan(ann):
-        return 0
-    if   ann <= -50: return 20
-    elif ann <= -30: return 16
-    elif ann <= -15: return 12
-    elif ann <= -5:  return 6
-    elif ann < 0:    return 3
-    return 0
+# ── 各維度子分數（直接委派 core.relative_low 正式實作，杜絕與現行產品脫節，C1-8）──
+def pit_history_up_to(sorted_items, date_key: str, window: int = 400):
+    """擷取截至 date_key（含）的最近 window 筆 PiT 歷史清單，無資料回 None（C1-8）。"""
+    vals = [v for k, v in sorted_items if k <= date_key][-window:]
+    return vals or None
 
 
-def fng_low_score(v):
-    """情緒恐慌：F&G 越低分越高（max 10）。"""
-    if v is None or np.isnan(v):
-        return 0
-    if   v <= 10: return 10
-    elif v <= 20: return 8
-    elif v <= 25: return 5
-    elif v <= 30: return 3
-    return 0
+def score_fittable_dims_low(row, df, funding_8h=None, fng=None,
+                            funding_ann_hist=None, fng_hist=None) -> tuple:
+    """呼叫 core.relative_low 現行四維子評分函式（不含已移除冪律、含 RSI/F&G PiT 分位，C1-8）。"""
+    fs = _score_derivatives_low(funding_8h, None, funding_ann_hist=funding_ann_hist)["score"]
+    tech = _score_technical_low(row, df)["score"]
+    gs = _score_sentiment_low(fng, None, fng_hist=fng_hist)["score"]
+    cyc = _score_cycle(row)["score"]
+    return fs, tech, gs, cyc
 
 
-def tech_low_score(row, df):
-    """技術回穩：底背離 RSI+MACD combo(18) + RSI_14 超賣(7)（max 25）。"""
-    rsi_div = detect_bottom_divergence(df, indicator="RSI_14")
-    macd_col = "MACD" if "MACD" in df.columns else ("MACD_Hist" if "MACD_Hist" in df.columns else None)
-    macd_div = detect_bottom_divergence(df, indicator=macd_col) if macd_col else {"has_divergence": False, "strength": 0.0}
-    n = int(rsi_div["has_divergence"]) + int(macd_div["has_divergence"])
-    strength = max(rsi_div.get("strength", 0.0), macd_div.get("strength", 0.0))
-    if   n >= 2: d_s = 18
-    elif n == 1: d_s = round(8 + 4 * strength)
-    else:        d_s = 0
-
-    rsi = row.get("RSI_14")
-    if rsi is None or (isinstance(rsi, float) and np.isnan(rsi)):
-        r_s = 0
-    elif rsi <= 20: r_s = 7
-    elif rsi <= 25: r_s = 5
-    elif rsi <= 30: r_s = 3
-    else:           r_s = 0
-    return d_s + r_s
+def score_low_with_pit(row, df, *, funding_8h=None, fng=None, sopr=None,
+                       funding_ann_hist=None, fng_hist=None, sopr_hist=None) -> tuple:
+    """呼叫正式 compute_relative_low_score 並補傳 fng_hist / sopr_hist PiT 歷史（C1-8）。"""
+    return compute_relative_low_score(
+        row, df, funding_8h=funding_8h, fng=fng, sopr=sopr,
+        funding_ann_hist=funding_ann_hist, fng_hist=fng_hist, sopr_hist=sopr_hist)
 
 
-def cycle_low_score(row):
-    """長週期深跌：Mayer(8) + 200週均比(7) + 冪律比(5)（max 20）。沿用 bear_bottom 底部分級。"""
-    def _safe(v):
-        return None if (v is None or (isinstance(v, float) and np.isnan(v))) else float(v)
-    mayer = _safe(row.get("Mayer_Multiple"))
-    sma200w = _safe(row.get("SMA200W_Ratio"))
-    pl = _safe(row.get("PowerLaw_Ratio"))
+def onchain_perturbation_stats(pos_s, neg_s, factors=(0.0, 0.5, 1.0, 1.5),
+                               thresholds=ONCHAIN_THRESHOLDS_LOW) -> list:
+    """以現行 LOW_LEVEL_* 門檻（取代死檔位 60）評估 onchain 權重擾動下的 AUC 與命中率（C1-8）。"""
+    out = []
+    for fac in factors:
+        pv = [sc - o + o * fac for sc, o in pos_s]
+        nv = [sc - o + o * fac for sc, o in neg_s]
+        hits = {thr: float(np.mean([v >= thr for v in pv]) * 100) if pv else float("nan")
+                for thr in thresholds}
+        out.append({"factor": fac, "auc": auc(pv, nv), "hits": hits})
+    return out
 
-    m_s = 0
-    if mayer is not None:
-        if   mayer < 0.8: m_s = 8
-        elif mayer < 1.0: m_s = 5
-        elif mayer < 1.2: m_s = 2
-    s_s = 0
-    if sma200w is not None:
-        if   sma200w < 1.0: s_s = 7
-        elif sma200w < 1.3: s_s = 5
-        elif sma200w < 2.0: s_s = 2
-    p_s = 0
-    if pl is not None:
-        if   pl < 2.0: p_s = 5
-        elif pl < 5.0: p_s = 3
-    return m_s + s_s + p_s
+
+def find_swing_bottoms(low, close, order: int = ORDER,
+                       lookahead: int = LOOKAHEAD_LABEL,
+                       rally_thresh: float = RALLY_THRESH) -> list:
+    """標記相對底部：剔除尾端不足 lookahead 日前瞻窗的候選日，避免未走完行情漏標（C1-5）。"""
+    low = np.asarray(low, float)
+    close = np.asarray(close, float)
+    n = len(close)
+    bottoms = []
+    end = min(n - order, n - lookahead)
+    for i in range(order, end):
+        w = low[i - order:i + order + 1]
+        if np.isfinite(low[i]) and np.isfinite(close[i]) and close[i] > 0:
+            if low[i] == np.nanmin(w) and (w == low[i]).sum() == 1:
+                fut = close[i + 1:i + lookahead + 1]
+                if len(fut) >= lookahead and np.isfinite(fut).any() and (np.nanmax(fut) / close[i] - 1) >= rally_thresh:
+                    bottoms.append(i)
+    return bottoms
+
+
+def prewarn_window_bounds(center: int, n: int, lead: int = LEAD, grace: int = GRACE) -> tuple:
+    """抄底預警視窗 [center - lead, center + grace]（[e-30, e+7]），對齊 radar_eval_standard（C1-7）。"""
+    return max(0, center - lead), min(n - 1, center + grace)
+
+
+def window_max_from_series(comp_scores, center: int, lead: int = LEAD, grace: int = GRACE) -> float:
+    """取預警視窗 [center - lead, center + grace] 內的最高複合分（C1-7）。"""
+    arr = np.asarray(comp_scores, float)
+    lo, hi = prewarn_window_bounds(center, len(arr), lead=lead, grace=grace)
+    seg = arr[lo:hi + 1]
+    return float(np.nanmax(seg)) if len(seg) and np.isfinite(seg).any() else float("nan")
 
 
 def main():
+    import logging; logging.disable(logging.CRITICAL)
+    import requests, urllib3
+    urllib3.disable_warnings()
+    from service.market_data import fetch_market_data
+    from service.onchain import fetch_aux_history
+    from core.indicators import calculate_technical_indicators, calculate_ahr999
+    from core.bear_bottom import calculate_bear_bottom_indicators
+
     print("載入資料 …")
     btc, _ = fetch_market_data()
     btc = calculate_technical_indicators(btc)
@@ -168,59 +176,55 @@ def main():
     low = btc["low"].values.astype(float)
     close = btc["close"].values.astype(float)
     n = len(btc)
-    bottoms = []
-    for i in range(ORDER, n - ORDER):
-        w = low[i - ORDER:i + ORDER + 1]
-        if low[i] == np.nanmin(w) and (w == low[i]).sum() == 1:
-            fut = close[i + 1:i + LOOKAHEAD_LABEL + 1]
-            if len(fut) and (fut.max() / close[i] - 1) >= RALLY_THRESH:
-                bottoms.append(i)
+    bottoms = find_swing_bottoms(low, close)
 
-    # 可擬合集合：資金費率時代（2021+）
+    # 可擬合集合：資金費率時代（2021+），以單一日曆切點 + 60 日 embargo 同時切分正負樣本（C1-7）
     fund_start = fund_daily.index.min() if not fund_daily.empty else pd.Timestamp("2021-01-01")
-    fit_bottoms = [i for i in bottoms if btc.index[i] >= fund_start]
+    sp = split_pos_neg_temporal(btc.index, bottoms, fund_start)
+    fit_bottoms = sp["fit_pos"]
+    tr_bottoms, te_bottoms = sp["tr_pos"], sp["te_pos"]
+    tr_neg_idx, te_neg_idx = sp["tr_neg"], sp["te_neg"]
+    neg_idx = sp["neg_idx"]
     print(f"全期相對底部 {len(bottoms)} 個；資金費率時代(>= {fund_start.date()}) {len(fit_bottoms)} 個（可擬合）")
-
-    # 負樣本：距任何底 >= 45 天的隨機日（資金費率時代）
-    rng = np.random.default_rng(42)
-    era_idx = [k for k in range(n) if btc.index[k] >= fund_start and ORDER <= k < n - ORDER]
-    def far_from_bottom(k):
-        return all(abs(k - t) > 45 for t in fit_bottoms)
-    neg_pool = [k for k in era_idx if far_from_bottom(k)]
-    if not fit_bottoms or not neg_pool:
+    if not tr_bottoms or not tr_neg_idx:
         print("樣本不足，無法擬合。"); return
-    neg_idx = list(rng.choice(neg_pool, size=min(len(fit_bottoms) * 2, len(neg_pool)), replace=False))
 
-    # 特徵：[funding/20, tech/25, fng/10, cycle/20]
+    # 特徵：[funding/10, tech/20, fng/10, cycle/25]（直接呼叫 core.relative_low，C1-8）
+    fng_items = sorted(fng_map.items())
+    fund_ann_series = (fund_daily.dropna() * 3 * 365).sort_index() if not fund_daily.empty else pd.Series(dtype=float)
+
     def feats_at(k):
-        d = btc.index[k].strftime("%Y-%m-%d")
-        ann = annualize_funding(float(fund_daily.get(btc.index[k].normalize(), np.nan))) \
-            if not fund_daily.empty else None
-        fs = funding_low_score(ann)
-        tech = tech_low_score(btc.iloc[k], btc.iloc[:k + 1])
-        gs = fng_low_score(fng_map.get(d, np.nan))
-        cyc = cycle_low_score(btc.iloc[k])
-        return fs, tech, gs, cyc
+        dt = btc.index[k]
+        d = dt.strftime("%Y-%m-%d")
+        f8 = None
+        if not fund_daily.empty:
+            fv = float(fund_daily.get(dt.normalize(), np.nan))
+            f8 = None if np.isnan(fv) else fv
+        fund_h = (fund_ann_series.loc[:dt.normalize()].tail(900).tolist() or None) if not fund_ann_series.empty else None
+        fng_h = pit_history_up_to(fng_items, d, window=400)
+        return score_fittable_dims_low(btc.iloc[k], btc.iloc[:k + 1],
+                                       funding_8h=f8, fng=fng_map.get(d, np.nan),
+                                       funding_ann_hist=fund_h, fng_hist=fng_h)
 
-    P = np.array([feats_at(k) for k in fit_bottoms], float)
-    N = np.array([feats_at(k) for k in neg_idx], float)
+    tr_p = np.array([feats_at(k) for k in tr_bottoms], float).reshape(-1, 4)
+    te_p = np.array([feats_at(k) for k in te_bottoms], float).reshape(-1, 4)
+    tr_n = np.array([feats_at(k) for k in tr_neg_idx], float).reshape(-1, 4)
+    te_n = np.array([feats_at(k) for k in te_neg_idx], float).reshape(-1, 4)
+    P = np.vstack([tr_p, te_p]) if (len(tr_p) or len(te_p)) else np.empty((0, 4))
+    N = np.vstack([tr_n, te_n]) if (len(tr_n) or len(te_n)) else np.empty((0, 4))
 
-    names = ["合約超冷·負費率(0-20)", "技術回穩·底背離+超賣(0-25)", "F&G恐慌(0-10)", "長週期深跌(0-20)"]
+    names = ["合約超冷·負費率(0-10)", "技術回穩·底背離+超賣(0-20)", "F&G恐慌(0-10)", "長週期深跌(0-25)"]
     print("\n=== 各維度單獨判別力（AUC，>0.5 表示底部分數較高）===")
     for j, name in enumerate(names):
         a = auc(P[:, j].tolist(), N[:, j].tolist())
         print(f"  {name:30s} 底均 {P[:,j].mean():5.1f} / 非底均 {N[:,j].mean():5.1f}  AUC={a:.3f}")
 
-    # 時間序切分 train/test
-    order_pos = np.argsort([btc.index[k] for k in fit_bottoms])
-    half = len(order_pos) // 2
-    tr_p = P[order_pos[:half]]; te_p = P[order_pos[half:]]
-    order_neg = np.argsort([btc.index[k] for k in neg_idx])
-    hn = len(order_neg) // 2
-    tr_n = N[order_neg[:hn]]; te_n = N[order_neg[hn:]]
-    print(f"\n切分：train 底 {len(tr_p)}/非底 {len(tr_n)}；test 底 {len(te_p)}/非底 {len(te_n)}")
+    cut_dt = btc.index[sp["train_cut_idx"]].date()
+    te_dt = btc.index[min(sp["test_start_idx"], n - 1)].date()
+    print(f"\n切分（train < {cut_dt}；embargo {LOOKAHEAD_LABEL} 日；test >= {te_dt}）："
+          f"train 底 {len(tr_p)}/非底 {len(tr_n)}；test 底 {len(te_p)}/非底 {len(te_n)}")
 
-    maxes = np.array([20.0, 25.0, 10.0, 20.0])
+    maxes = FITTABLE_MAXES_LOW
     def composite(arr, w):
         return (arr / maxes) @ np.array(w)
 
@@ -237,16 +241,15 @@ def main():
     w, tr_auc = best
     te_auc = auc(composite(te_p, w).tolist(), composite(te_n, w).tolist())
 
-    # 現行專家相對權重（funding 25 / tech 20 / fng 15 / cycle 20 → 正規化，僅可擬合四維）
-    exp_w = np.array([25, 20, 15, 20]) / 80.0
+    # 現行產品四可擬合子項實際配分（funding 10 / tech 20 / fng 10 / cycle 25 → 正規化）
+    exp_w = FITTABLE_MAXES_LOW / FITTABLE_MAXES_LOW.sum()
     exp_tr = auc(composite(tr_p, exp_w).tolist(), composite(tr_n, exp_w).tolist())
     exp_te = auc(composite(te_p, exp_w).tolist(), composite(te_n, exp_w).tolist())
 
     print("\n=== 權重 grid search（四可擬合維度相對權重 funding/tech/fng/cycle）===")
     print(f"  最佳(train)權重 = {w}  train AUC={tr_auc:.3f}  test AUC={te_auc:.3f}")
-    print(f"  專家相對權重 (25/20/15/20) train AUC={exp_tr:.3f}  test AUC={exp_te:.3f}")
-    # 把擬合相對權重換算回「可擬合維度合計 80 分」尺度，方便定案
-    fit_total = 80
+    print(f"  現行配分相對權重 (10/20/10/25) train AUC={exp_tr:.3f}  test AUC={exp_te:.3f}")
+    fit_total = int(FITTABLE_MAXES_LOW.sum())
     scaled = tuple(round(x * fit_total) for x in w)
     print(f"  擬合權重換算到 {fit_total} 分尺度（funding/tech/fng/cycle）= {scaled}")
     print("\n結論：" + (
@@ -254,21 +257,25 @@ def main():
         "擬合權重未顯著優於專家權重（樣本小），維持專家配重較穩健。"))
     print("註：onchain(ETF/SOPR) / 總經未納入擬合（無資料源／需發布行事曆），維持灰燈/專家權重。")
 
-    # ── 窗口式評估：底部附近 [-3,+20] 天窗口「最高複合分」是否能預警 ────────────
-    print("\n=== 窗口式評估（底部前後 [-3,+20] 天取最高複合分，專家相對權重）===")
+    # ── 窗口式評估：對齊 radar_eval_standard 底側預警視窗 [e-30, e+7]，並分列 train/test（C1-7）──
+    print(f"\n=== 窗口式評估（底部前後 [-{LEAD}, +{GRACE}] 天取最高複合分，專家相對權重，分列 train/test）===")
     def window_max_composite(center):
-        lo, hi = max(0, center - 3), min(n - 1, center + 20)
+        lo, hi = prewarn_window_bounds(center, n, lead=LEAD, grace=GRACE)
         best_s = 0.0
         for k in range(lo, hi + 1):
             best_s = max(best_s, float(composite(np.array(feats_at(k), float), exp_w)))
         return best_s
-    pos_win = [window_max_composite(k) for k in fit_bottoms]
-    neg_win = [window_max_composite(k) for k in neg_idx]
-    print(f"  窗口最高分 底均 {np.mean(pos_win):.3f} / 非底均 {np.mean(neg_win):.3f}  AUC={auc(pos_win, neg_win):.3f}")
-    for thr in (0.35, 0.45, 0.55):
-        hit = np.mean([s >= thr for s in pos_win]) * 100
-        fp  = np.mean([s >= thr for s in neg_win]) * 100
-        print(f"  門檻 {thr:.2f}: 底部命中率 {hit:.0f}%  非底誤報率 {fp:.0f}%")
+    for split_name, p_idx, n_idx in (("train", tr_bottoms, tr_neg_idx), ("test", te_bottoms, te_neg_idx)):
+        if not p_idx or not n_idx:
+            print(f"  [{split_name}] 樣本不足，略過")
+            continue
+        pos_win = [window_max_composite(k) for k in p_idx]
+        neg_win = [window_max_composite(k) for k in n_idx]
+        print(f"  [{split_name}] 窗口最高分 底均 {np.mean(pos_win):.3f} / 非底均 {np.mean(neg_win):.3f}  AUC={auc(pos_win, neg_win):.3f}")
+        for thr in (0.35, 0.45, 0.55):
+            hit = np.mean([s >= thr for s in pos_win]) * 100
+            fp  = np.mean([s >= thr for s in neg_win]) * 100
+            print(f"    門檻 {thr:.2f}: 底部命中率 {hit:.0f}%  非底誤報率 {fp:.0f}%")
     print("  （僅含負費率/技術/F&G/長週期 四維；實際系統再疊加 onchain/總經，僅作灰燈展示）")
 
     # ── 未擬合兩維（onchain / macro）驗證（2026-06-16；專家配重 + 敏感度）──────────
@@ -303,8 +310,6 @@ def validate_unfitted_dims(btc, fit_bottoms, neg_idx, fund_daily, fng_map):
                其 live 值為「event-window 規則式」(deterministic by design)，非統計可擬合。
     結論據此決定是否移除 core/relative_low.UNFITTED_DIMS_LOW 標記。
     """
-    from core.relative_low import compute_relative_low_score
-
     print("\n" + "=" * 72)
     print("未擬合兩維驗證（onchain / macro）— 專家配重 + 敏感度")
     print("=" * 72)
@@ -315,9 +320,12 @@ def validate_unfitted_dims(btc, fit_bottoms, neg_idx, fund_daily, fng_map):
         return
     sopr_start = pd.Timestamp(min(sopr_map))
     print(f"SOPR 歷史：n={len(sopr_map)}，{min(sopr_map)} ~ {max(sopr_map)}")
+    fng_items = sorted(fng_map.items())
+    sopr_items = sorted(sopr_map.items())
+    fund_ann_series = (fund_daily.dropna() * 3 * 365).sort_index() if not fund_daily.empty else pd.Series(dtype=float)
 
     def sample(k):
-        """回傳 (合成分_with_onchain, onchain子分, 是否在SOPR期內)。onchain 僅 SOPR（etf=None→0）。"""
+        """回傳 (合成分_with_onchain, onchain子分, 是否在SOPR期內)。補傳 PiT fng_hist / sopr_hist（C1-8）。"""
         d = btc.index[k]
         ds = d.strftime("%Y-%m-%d")
         f8 = None
@@ -325,10 +333,14 @@ def validate_unfitted_dims(btc, fit_bottoms, neg_idx, fund_daily, fng_map):
             fv = float(fund_daily.get(d.normalize(), np.nan))
             f8 = None if np.isnan(fv) else fv
         fng_val = fng_map.get(ds)
+        fng_h = pit_history_up_to(fng_items, ds, window=400)
+        fund_h = (fund_ann_series.loc[:d.normalize()].tail(900).tolist() or None) if not fund_ann_series.empty else None
         in_sopr = d >= sopr_start
         sopr_val = sopr_map.get(ds) if in_sopr else None
-        sc, sig = compute_relative_low_score(btc.iloc[k], btc.iloc[:k + 1],
-                                             funding_8h=f8, fng=fng_val, sopr=sopr_val)
+        sopr_h = pit_history_up_to(sopr_items, ds, window=400) if in_sopr else None
+        sc, sig = score_low_with_pit(btc.iloc[k], btc.iloc[:k + 1],
+                                     funding_8h=f8, fng=fng_val, sopr=sopr_val,
+                                     funding_ann_hist=fund_h, fng_hist=fng_h, sopr_hist=sopr_h)
         return sc, sig["onchain"]["score"], in_sopr
 
     pos = [sample(k) for k in fit_bottoms]
@@ -354,14 +366,17 @@ def validate_unfitted_dims(btc, fit_bottoms, neg_idx, fund_daily, fng_map):
     print(f"[onchain 增量] 合成 AUC：加 onchain {with_auc:.3f} vs 不加 {wo_auc:.3f}  "
           f"Δ={with_auc - wo_auc:+.3f}（≥-0.005＝無害）")
 
-    # (3) onchain 權重擾動（子分 × factor），看 AUC 與門檻 60 命中穩定
-    print("[onchain 擾動] onchain 權重 ×factor 下合成 AUC / 門檻60底部命中率：")
-    for fac in (0.0, 0.5, 1.0, 1.5):
-        pv = [sc - o + o * fac for sc, o in pos_s]
-        nv = [sc - o + o * fac for sc, o in neg_s]
-        a = auc(pv, nv)
-        hit = np.mean([v >= 60 for v in pv]) * 100
-        print(f"    ×{fac:<3}  AUC={a:.3f}  底部≥60 命中 {hit:.0f}%")
+    # (3) onchain 權重擾動（子分 × factor），看 AUC 與現行 LOW_LEVEL_* 門檻命中穩定（C1-8）
+    print(f"[onchain 擾動] onchain 權重 ×factor 下合成 AUC / 現行門檻"
+          f"（{LOW_LEVEL_COOL}/{LOW_LEVEL_VALUE}/{LOW_LEVEL_STRONG}）底部命中率：")
+    for row_stat in onchain_perturbation_stats(pos_s, neg_s):
+        fac = row_stat["factor"]
+        a = row_stat["auc"]
+        h = row_stat["hits"]
+        print(f"    ×{fac:<3}  AUC={a:.3f}  "
+              f"底部≥{LOW_LEVEL_COOL} 命中 {h[LOW_LEVEL_COOL]:.0f}%｜"
+              f"≥{LOW_LEVEL_VALUE} 命中 {h[LOW_LEVEL_VALUE]:.0f}%｜"
+              f"≥{LOW_LEVEL_STRONG} 命中 {h[LOW_LEVEL_STRONG]:.0f}%")
 
     macro_note()
 

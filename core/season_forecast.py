@@ -9,7 +9,7 @@ core/season_forecast.py  ·  v1.4
         現況線性外插+固定 band 已是合理小樣本防護）。
   v1.4  熊底 bottom_mult 改「週期趨勢外插」(extrapolate_bottom_mult) 取代 median/p25——
         bottom_mult 三輪 0.131→0.157→0.225 單調遞增（底部漸淺），舊 median 把當前輪
-        預測過深。線性迴歸外插（留一法誤差 -19% 優於 median -30%）。與峰值側
+        預測過深。線性迴歸外插（用前兩輪推第三輪：外插誤差 -19%，中位數 -36%；舊寫 -30% 是把第三輪自己也算進中位數）。與峰值側
         _apply_diminishing_returns 對稱。bottom_floors.py 再以礦工電費/on-chain 錨地板化。
   v1.0  初版，純時間季節（減半後月份判斷）
   v1.1  修正 add_vline 字串 x 座標 TypeError
@@ -458,7 +458,7 @@ def derive_effective_state(time_season: str, market_axis: str) -> Dict[str, Any]
 
 def _resolve_ath_ref_v2(current_price: float, df: Optional[pd.DataFrame], current_halving: datetime,
                         current_cycle_idx: int, prev_ath: float, time_season: str,
-                        market_state: Dict[str, Any]):
+                        market_state: Dict[str, Any], as_of: Optional[datetime] = None):
     """v2 的 ath_ref 選擇（design §3，廢除 v1 的 best_cycle_ath>current×1.05 全域魔數規則）。
     呼叫端：forecast_price 的 bear_bottom 象限，以及 project_bear_bottom（任何季節都會呼叫）。
     一律用「當前週期 ATH（實算、已知、現價取 max）」。唯一例外是春季（減半後 12 個月內）：
@@ -469,8 +469,15 @@ def _resolve_ath_ref_v2(current_price: float, df: Optional[pd.DataFrame], curren
     （2020、2024 兩輪都在春季內就超過，沒發生）。不延長到夏季之後：bottom_mult 的定義是
     熊底÷**同一輪** ATH，長期掛在上一輪高點會高估熊底。
     回傳 (ath_ref, ath_ref_label)。"""
+    cutoff = _utcnow_naive() if as_of is None else (as_of.replace(tzinfo=None) if as_of.tzinfo else as_of)
     known_cycle = next((c for c in CYCLE_HISTORY if c["halving"] == current_halving), None)
-    known_cycle_ath = known_cycle["ath_price"] if known_cycle and known_cycle["ath_price"] else None
+    # PiT 守門：僅在 ath_date <= as_of 時才引用靜態已知 ATH，避免歷史回放偷看當輪未來頂部
+    known_cycle_ath = (
+        known_cycle["ath_price"]
+        if (known_cycle and known_cycle.get("ath_price")
+            and known_cycle.get("ath_date") and known_cycle["ath_date"] <= cutoff)
+        else None
+    )
     cycle_ath_ms = market_state.get("cycle_ath", 0)
     cycle_candidates = [v for v in (known_cycle_ath, cycle_ath_ms) if v]
     cycle_high = max(cycle_candidates) if cycle_candidates else 0
@@ -542,8 +549,8 @@ def _apply_diminishing_returns(base_mult: float, cycle_index: int) -> float:
     return base_mult / (diminish_factor ** delta)
 
 
-def _current_cycle_known_peak_mult(cycle_idx: int) -> Optional[float]:
-    """若該週期 ATH 已印出（CYCLE_HISTORY 有 peak_mult，含 is_complete=False 的進行中輪），
+def _current_cycle_known_peak_mult(cycle_idx: int, as_of: Optional[datetime] = None) -> Optional[float]:
+    """若該週期 ATH 已印出（CYCLE_HISTORY 有 peak_mult 且 ath_date <= as_of，含 is_complete=False 的進行中輪），
     回傳已知 peak_mult；否則 None。
 
     用途（v1.6 A1）：以「已發生的事實」校正牛市等比遞減外推。第4輪等比外推 peak_mult≈8.74x，
@@ -551,9 +558,11 @@ def _current_cycle_known_peak_mult(cycle_idx: int) -> Optional[float]:
     改以已知值重錨；未來尚無 ATH 的週期回 None、維持等比外插不變。"""
     if cycle_idx < 0 or cycle_idx >= len(HALVING_DATES):
         return None
+    cutoff = _utcnow_naive() if as_of is None else (as_of.replace(tzinfo=None) if as_of.tzinfo else as_of)
     halving = HALVING_DATES[cycle_idx]
     c = next((c for c in CYCLE_HISTORY if c["halving"] == halving), None)
-    if c and c.get("peak_mult"):
+    # PiT 守門：回放當輪真頂出現前（ath_date > as_of）不得提前重錨至未來已知 peak_mult
+    if c and c.get("peak_mult") and c.get("ath_date") and c["ath_date"] <= cutoff:
         return float(c["peak_mult"])
     return None
 
@@ -608,8 +617,15 @@ def project_bear_bottom(current_price: float, df: Optional[pd.DataFrame] = None,
             if mask_prev.any():
                 prev_ath = float(df_naive.loc[mask_prev, "close"].max())
 
+    cutoff = as_of.replace(tzinfo=None) if as_of.tzinfo else as_of
     known_cycle = next((c for c in CYCLE_HISTORY if c["halving"] == current_halving), None)
-    known_cycle_ath = known_cycle["ath_price"] if known_cycle and known_cycle["ath_price"] else None
+    # PiT 守門：僅在 ath_date <= as_of 時才採用靜態已知 ATH，避免歷史回放偷看當輪未來頂部
+    known_cycle_ath = (
+        known_cycle["ath_price"]
+        if (known_cycle and known_cycle.get("ath_price")
+            and known_cycle.get("ath_date") and known_cycle["ath_date"] <= cutoff)
+        else None
+    )
     if prev_ath is None:
         prev_ath = CYCLE_HISTORY[-2]["ath_price"] if len(CYCLE_HISTORY) >= 2 else 68789.0
 
@@ -625,7 +641,7 @@ def project_bear_bottom(current_price: float, df: Optional[pd.DataFrame] = None,
     if season_engine == "v2":
         ath_ref, ath_ref_label = _resolve_ath_ref_v2(
             current_price, df, current_halving, current_cycle_idx, prev_ath,
-            season_info["season"], market_state,
+            season_info["season"], market_state, as_of=cutoff,
         )
     elif best_cycle_ath and best_cycle_ath > current_price * 1.05:
         ath_ref = best_cycle_ath
@@ -758,7 +774,7 @@ def forecast_price(current_price: float, df: Optional[pd.DataFrame] = None, as_o
     # v1.6 A1：當前週期 ATH 已印出時，以已知 peak_mult 重錨等比遞減外推（保留 p25/p75 band 比例），
     # 杜絕第4輪外推 8.74x vs 實際 1.70x 的 5 倍高估。用事實校正、不新增可調參數；
     # 若牛市再創新高，下方「current_price > ath_target_med」分支仍會以現價續推上方空間。
-    known_pm = _current_cycle_known_peak_mult(current_cycle_idx)
+    known_pm = _current_cycle_known_peak_mult(current_cycle_idx, as_of=as_of)
     if known_pm and adj_peak_med > 0:
         _rescale = known_pm / adj_peak_med
         adj_peak_med *= _rescale
@@ -831,7 +847,7 @@ def forecast_price(current_price: float, df: Optional[pd.DataFrame] = None, as_o
             # v2：ath_ref 選擇規則獨立於 v1（design §3，廢除 1.05 全域魔數）
             ath_ref, ath_ref_label = _resolve_ath_ref_v2(
                 current_price, df, current_halving, current_cycle_idx, prev_ath,
-                season_info["season"], market_state,
+                season_info["season"], market_state, as_of=as_of,
             )
             bm_point, bm_deep, bm_shallow = extrapolate_bottom_mult(current_cycle_idx)
             bottom_med = ath_ref * bm_point

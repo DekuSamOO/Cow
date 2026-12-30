@@ -141,7 +141,7 @@ def fetch_ohlc(yahoo_symbol: str, rng: str = "10y") -> pd.DataFrame:
 
     ⚠️ `rng` 預設 **10y 不是 2y**：量能見頂維的分位母體就是本函式抓回來的這段歷史
     （`core.relative_high_tw.vol_pctile` 拿最新值對整段排名），而校準它的
-    `scripts/tw_volwindow_calib.py` 用的是 **expanding 分位、面板自 2016-01-01 起**
+    `scripts/tw_volwindow_calib.py` 用的是 **往前滾動 10 年的分位、面板自 2016-01-01 起**
     （`tw_variant_extract.py` 的 `--min-date` 預設）——live 只餵 2 年就等於拿短記憶母體
     去套長記憶母體量出來的門檻（0.95/0.85/0.70）。2026-08-11 使用者回報 6782 分位偏高，
     實查即此：同一筆近5日均量 648,800 股，2 年母體 93.5 分位、10 年母體 83.5 分位，

@@ -12,12 +12,13 @@ BTC 波段交易 Walk-Forward Backtester（無先視偏誤）
   4. 交易摩擦成本：手續費 + 滑點（無融資/証交稅）
 
 出場條件優先級：
-  ① Climax Exit（爆量正乖離或長上影線）→ 隔日強制出場
-  ② ATR 停損 → 立即出場
-  ③ ATR 目標價 → 停利出場
-  ④ Chandelier Exit（追蹤止利 = 最高 - 2×ATR）
-  ⑤ Time Stop（≥15日 且 淨報酬 < 5%）
-  ⑥ EMA 停損（跌破防守線）
+  ① Climax Exit（爆量正乖離或長上影線）→ 次日開盤強制出場
+  ② ATR 停損 → 盤中觸價出場（進場當日就生效）
+  ③ ATR 目標價 → 盤中觸價停利（進場當日就生效）
+  ④ Chandelier Exit（追蹤止利 = 最高 - 2×ATR）→ 次日開盤出場
+  ⑤ Time Stop（≥15日 且 淨報酬 < 5%）→ 次日開盤出場
+  ⑥ EMA 停損（跌破防守線）→ 次日開盤出場
+  ①④⑤⑥ 要等收盤才能確認，當天收盤價已經買賣不到（2026-12-30 起改次日開盤；舊版以當日收盤成交）。
 """
 import logging
 import math
@@ -78,8 +79,10 @@ class WalkForwardBacktester:
             e_idx = max(e_idx, k)
             equity[k:e_idx] = cash                          # 進場前：空手＝現金
             pos = float(tr.get('position', 0.0))
-            equity[e_idx:x_idx + 1] = pos * closes[e_idx:x_idx + 1]   # 持倉期：逐日市值
-            cash = float(tr.get('final_balance', cash))     # 出場後：現金
+            equity[e_idx:x_idx] = pos * closes[e_idx:x_idx]           # 持倉期：逐日市值
+            cash = float(tr.get('final_balance', cash))
+            # 出場日已在開盤或盤中賣掉，當天記現金（同 swing.py）；用收盤估值會把賣掉後的漲跌算進回撤
+            equity[x_idx] = cash
             k = x_idx + 1
         if k < n:
             equity[k:] = cash                               # 收尾空手期
@@ -201,8 +204,7 @@ class WalkForwardBacktester:
         highest_high = 0.0
         trade_stop_loss = None
         trade_target = None
-        climax_pending = False
-        _pending_climax_reason = ""
+        pending_exit_reason = ""      # 昨日收盤確認的出場訊號，今日開盤執行
 
         for day_num, (i, date) in enumerate(zip(range(len(bt_df)), dates)):
             cur_price = close[i]
@@ -213,162 +215,148 @@ class WalkForwardBacktester:
             if i < atr_period:
                 continue  # 跳過 ATR 未計算的早期日期
 
-            if in_trade:
-                # ── 更新持倉最高價 ──
-                highest_high = max(highest_high, cur_high)
-                hold_days = day_num - entry_idx
+            if not in_trade:
+                # ── 進場掃描（每 scan_freq 天）──
+                if day_num % scan_freq != 0 or not entry_signal_shifted[i]:
+                    continue
+                # 進場執行：次日開盤（訊號昨日收盤確認，今日開盤下單，對齊 swing.py）
+                friction_in = DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE
+                entry_price_net = open_vals[i] * (1.0 + friction_in)
+                position = capital / entry_price_net
 
-                # ── 出場判斷 ──
-                do_exit = False
-                exit_reason = ""
-                multi_exit_price = None      # ATR 停損/目標的精確結算價（其餘多層出場用收盤）
+                if position <= 0:
+                    continue
 
-                # 簡化模式：與 swing.py 完全對齊
-                # exit_signal_shifted[i] = 昨日收盤 < 防守線 → 今日開盤出場
-                if use_simple_mode:
-                    if exit_signal_shifted[i]:
-                        do_exit = True
-                        exit_reason = f'跌破{exit_ma} {defend_line[i-1]:.2f}'
+                entry_price = entry_price_net
+                in_trade = True
+                entry_idx = day_num
+                entry_reason = f'Antigravity 5合1 ({exit_ma}防守)'
+                highest_high = open_vals[i]
+                pending_exit_reason = ""
+
+                # ATR 停損/目標以「進場開盤價＋前一日 ATR」計算：開盤下單當下只看得到這些，
+                # 進場日盤中才能拿來觸發（舊版用進場日收盤與當日 ATR，盤中還不存在）
+                prev_atr = atr_series[i - 1]
+                if prev_atr > 0:
+                    trade_stop_loss = open_vals[i] - atr_sl_multiplier * prev_atr
+                    trade_target = open_vals[i] + atr_tp_multiplier * prev_atr
                 else:
-                    # 多層機制：六層出場條件
-                    # ① Climax Exit（隔日執行）
-                    if climax_pending:
-                        do_exit = True
-                        exit_reason = _pending_climax_reason
-                        climax_pending = False
-                    else:
-                        climax_today = False
-
-                        # 正乖離 > 30%
-                        if not math.isnan(ma20[i]) and ma20[i] > 0:
-                            if cur_price > ma20[i] * 1.3:
-                                climax_today = True
-                                _pending_climax_reason = (
-                                    f'極端出貨：正乖離MA20達'
-                                    f'{(cur_price/ma20[i]-1)*100:.1f}%（Climax Exit，隔日強制）'
-                                )
-
-                        # 爆量 + 長上影線
-                        if not climax_today and not math.isnan(vol_ma20[i]) and vol_ma20[i] > 0:
-                            if volume[i] > 5 * vol_ma20[i]:
-                                open_val = open_vals[i]
-                                body = abs(cur_price - open_val)
-                                upper_shadow = cur_high - max(cur_price, open_val)
-                                if upper_shadow > body * 0.5 or cur_price < open_val:
-                                    climax_today = True
-                                    _pending_climax_reason = (
-                                        f'極端出貨：爆量{volume[i]/vol_ma20[i]:.1f}倍+'
-                                        f'{"長上影線" if upper_shadow>body*0.5 else "收黑"}（Climax Exit）'
-                                    )
-
-                        if climax_today:
-                            climax_pending = True
-
-                        # ② ATR 停損（盤中最低觸發，以停損價結算；跳空跌破則以開盤結算，較保守）
-                        if trade_stop_loss is not None and cur_low <= trade_stop_loss:
-                            do_exit = True
-                            multi_exit_price = (open_vals[i] if open_vals[i] <= trade_stop_loss
-                                                else trade_stop_loss)
-                            exit_reason = f'ATR停損 {trade_stop_loss:.2f}'
-
-                        # ③ ATR 目標（盤中最高觸發，以目標價結算；跳空衝過則以開盤結算）
-                        # 同日若停損與目標皆觸發 → ② 先判定，保守採停損
-                        elif trade_target is not None and cur_high >= trade_target:
-                            multi_exit_price = (open_vals[i] if open_vals[i] >= trade_target
-                                                else trade_target)
-                            upside = (multi_exit_price / entry_price - 1) * 100
-                            do_exit = True
-                            exit_reason = f'ATR目標 {trade_target:.2f}（+{upside:.1f}%）'
-
-                        # ④⑤⑥ 各自獨立判斷、前面沒觸發才往下（2026-12-26）。舊版接成 elif：
-                        # 滿 min_hold_days 後永遠進 ④ 那支，沒跌破也不會再看 ⑤⑥。
-                        # ④ Chandelier Exit
-                        if not do_exit and hold_days >= min_hold_days and atr_series[i] > 0:
-                            chandelier_stop = highest_high - 2.0 * atr_series[i]
-                            if cur_price < chandelier_stop:
-                                do_exit = True
-                                exit_reason = f'Chandelier止利 {chandelier_stop:.2f}'
-
-                        # ⑤ Time Stop（15日 + 報酬 < 5%）
-                        if not do_exit and hold_days >= 15:
-                            gross_ret = (cur_price / entry_price - 1) * 100
-                            # 只扣出場這一邊：entry_price 已含進場成本
-                            friction = (DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE) * 100
-                            net_ret = gross_ret - friction
-                            if net_ret < 5.0:
-                                do_exit = True
-                                exit_reason = f'時間停損：持倉{hold_days}日，報酬{net_ret:.1f}%'
-
-                        # ⑥ EMA 停損
-                        if not do_exit and hold_days >= min_hold_days and cur_price < defend_line[i]:
-                            do_exit = True
-                            exit_reason = f'跌破{exit_ma} {defend_line[i]:.2f}'
-
-                if do_exit:
-                    # 計算損益（含摩擦成本）
-                    # 簡化模式：出場均為 pending 次日 → 以今日開盤執行（對齊 swing.py）
-                    # 進階模式：ATR 停損/目標 → 以停損/目標價結算（multi_exit_price）；
-                    #           其餘多層出場（Climax/Chandelier/Time/EMA）→ 以今日收盤執行
-                    if use_simple_mode:
-                        exec_exit = open_vals[i]
-                    elif multi_exit_price is not None:
-                        exec_exit = multi_exit_price
-                    else:
-                        exec_exit = cur_price
-                    friction_out = DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE
-                    exit_price_net = exec_exit * (1.0 - friction_out)
-                    balance = position * exit_price_net
-                    pnl = balance - capital
-                    pnl_pct = (exit_price_net / entry_price - 1) * 100
-
-                    trades.append({
-                        'entry_date': dates[entry_idx].strftime('%Y-%m-%d'),
-                        'exit_date': date_str,
-                        'entry_price': entry_price,
-                        'exit_price': exec_exit,
-                        'hold_days': hold_days,
-                        'entry_reason': entry_reason,
-                        'exit_reason': exit_reason,
-                        'position': position,
-                        'pnl': round(pnl, 2),
-                        'pnl_pct': round(pnl_pct, 2),
-                        'final_balance': round(balance, 2),
-                    })
-
-                    capital = balance
-                    in_trade = False
                     trade_stop_loss = None
                     trade_target = None
-                    highest_high = 0.0
-                    # 註：Sharpe/MDD 改由 _build_daily_equity 從全期市值曲線計算（含空手期），
-                    # 不再於此累積「持倉期報酬」
 
+                if use_simple_mode:
+                    continue      # 簡化模式沒有盤中出場，進場日不必再判斷
+
+            # ── 更新持倉最高價 ──
+            highest_high = max(highest_high, cur_high)
+            hold_days = day_num - entry_idx
+
+            # ── 出場判斷 ──
+            do_exit = False
+            exit_reason = ""
+            exec_exit = open_vals[i]     # 收盤確認的訊號一律次日開盤成交；盤中觸價的在下面改寫
+
+            # 簡化模式：與 swing.py 完全對齊
+            # exit_signal_shifted[i] = 昨日收盤 < 防守線 → 今日開盤出場
+            if use_simple_mode:
+                if exit_signal_shifted[i]:
+                    do_exit = True
+                    exit_reason = f'跌破{exit_ma} {defend_line[i-1]:.2f}'
             else:
-                # ── 進場掃描（每 scan_freq 天）──
-                if day_num % scan_freq == 0 and entry_signal_shifted[i]:
-                    # 進場執行：次日開盤（訊號昨日收盤確認，今日開盤下單，對齊 swing.py）
-                    friction_in = DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE
-                    entry_price_net = open_vals[i] * (1.0 + friction_in)
-                    position = capital / entry_price_net
+                # 多層機制：六層出場條件
+                # 昨日收盤已確認的出場（①④⑤⑥）→ 今日開盤就賣，不再等盤中
+                if pending_exit_reason:
+                    do_exit = True
+                    exit_reason = pending_exit_reason
+                    pending_exit_reason = ""
 
-                    if position <= 0:
-                        continue
+                # ② ATR 停損（盤中最低觸發，以停損價結算；跳空跌破則以開盤結算，較保守）
+                elif trade_stop_loss is not None and cur_low <= trade_stop_loss:
+                    do_exit = True
+                    exec_exit = min(open_vals[i], trade_stop_loss)
+                    exit_reason = f'ATR停損 {trade_stop_loss:.2f}'
 
-                    entry_price = entry_price_net
-                    in_trade = True
-                    entry_idx = day_num
-                    entry_reason = f'Antigravity 5合1 ({exit_ma}防守)'
-                    highest_high = open_vals[i]
-                    climax_pending = False
+                # ③ ATR 目標（盤中最高觸發，以目標價結算；跳空衝過則以開盤結算）
+                # 同日若停損與目標皆觸發 → ② 先判定，保守採停損
+                elif trade_target is not None and cur_high >= trade_target:
+                    do_exit = True
+                    exec_exit = max(open_vals[i], trade_target)
+                    upside = (exec_exit / entry_price - 1) * 100
+                    exit_reason = f'ATR目標 {trade_target:.2f}（+{upside:.1f}%）'
 
-                    # 計算 ATR 動態停損/目標
-                    cur_atr = atr_series[i]
-                    if cur_atr > 0:
-                        trade_stop_loss = cur_price - atr_sl_multiplier * cur_atr
-                        trade_target = cur_price + atr_tp_multiplier * cur_atr
-                    else:
-                        trade_stop_loss = None
-                        trade_target = None
+                else:
+                    # 以下用今日收盤判斷，成立就記下理由、明日開盤執行
+                    # ① 正乖離 > 30%
+                    if not math.isnan(ma20[i]) and ma20[i] > 0:
+                        if cur_price > ma20[i] * 1.3:
+                            pending_exit_reason = (
+                                f'極端出貨：正乖離MA20達'
+                                f'{(cur_price/ma20[i]-1)*100:.1f}%（Climax Exit，隔日強制）'
+                            )
+
+                    # ① 爆量 + 長上影線
+                    if not pending_exit_reason and not math.isnan(vol_ma20[i]) and vol_ma20[i] > 0:
+                        if volume[i] > 5 * vol_ma20[i]:
+                            open_val = open_vals[i]
+                            body = abs(cur_price - open_val)
+                            upper_shadow = cur_high - max(cur_price, open_val)
+                            if upper_shadow > body * 0.5 or cur_price < open_val:
+                                pending_exit_reason = (
+                                    f'極端出貨：爆量{volume[i]/vol_ma20[i]:.1f}倍+'
+                                    f'{"長上影線" if upper_shadow>body*0.5 else "收黑"}（Climax Exit）'
+                                )
+
+                    # ④⑤⑥ 各自獨立判斷、前面沒觸發才往下（2026-12-26）。舊版接成 elif：
+                    # 滿 min_hold_days 後永遠進 ④ 那支，沒跌破也不會再看 ⑤⑥。
+                    # ④ Chandelier Exit
+                    if not pending_exit_reason and hold_days >= min_hold_days and atr_series[i] > 0:
+                        chandelier_stop = highest_high - 2.0 * atr_series[i]
+                        if cur_price < chandelier_stop:
+                            pending_exit_reason = f'Chandelier止利 {chandelier_stop:.2f}'
+
+                    # ⑤ Time Stop（15日 + 報酬 < 5%）
+                    if not pending_exit_reason and hold_days >= 15:
+                        gross_ret = (cur_price / entry_price - 1) * 100
+                        # 只扣出場這一邊：entry_price 已含進場成本
+                        friction = (DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE) * 100
+                        net_ret = gross_ret - friction
+                        if net_ret < 5.0:
+                            pending_exit_reason = f'時間停損：持倉{hold_days}日，報酬{net_ret:.1f}%'
+
+                    # ⑥ EMA 停損
+                    if not pending_exit_reason and hold_days >= min_hold_days and cur_price < defend_line[i]:
+                        pending_exit_reason = f'跌破{exit_ma} {defend_line[i]:.2f}'
+
+            if do_exit:
+                # 計算損益（含摩擦成本）
+                # 成交價 exec_exit：ATR 停損/目標＝盤中觸價；其餘＝昨日收盤確認、今日開盤執行
+                friction_out = DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE
+                exit_price_net = exec_exit * (1.0 - friction_out)
+                balance = position * exit_price_net
+                pnl = balance - capital
+                pnl_pct = (exit_price_net / entry_price - 1) * 100
+
+                trades.append({
+                    'entry_date': dates[entry_idx].strftime('%Y-%m-%d'),
+                    'exit_date': date_str,
+                    'entry_price': entry_price,
+                    'exit_price': exec_exit,
+                    'hold_days': hold_days,
+                    'entry_reason': entry_reason,
+                    'exit_reason': exit_reason,
+                    'position': position,
+                    'pnl': round(pnl, 2),
+                    'pnl_pct': round(pnl_pct, 2),
+                    'final_balance': round(balance, 2),
+                })
+
+                capital = balance
+                in_trade = False
+                trade_stop_loss = None
+                trade_target = None
+                highest_high = 0.0
+                # 註：Sharpe/MDD 改由 _build_daily_equity 從全期市值曲線計算（含空手期），
+                # 不再於此累積「持倉期報酬」
 
         # 若持倉至結尾
         if in_trade:

@@ -6,19 +6,22 @@ tests/trend_weight_calib.py
 手動執行（非 pytest）：
   D:\\Users\\63191\\AppData\\Local\\anaconda3\\python.exe tests/trend_weight_calib.py
 
-方法：
-  逐日 compute_trend_score → 取 net 與各維有號分。趨勢延續看短中期（10/20 日，
-  非 60 日——P1-2 已知 60 日報酬對趨勢呈均值回歸 U 型）。
-  (1) 各維有號分 → 「前瞻報酬 > 0」的單維 AUC（>0.5＝該維方向與後續報酬同向）。
-     AUC 排序若與權重排序一致 → 權重方向獲支持。
-  (2) 合成 net 分桶 → 前瞻報酬中位（應隨 net 遞增 = 趨勢延續）。
+方法（2026-12-30 口徑修正）：
+  逐日 compute_trend_score → 依 TRAIN_END 切分 train / holdout（切點前預留 h 日 embargo 防跨界洩漏），
+  以次日開盤進場（open[k+1] → close[k+h]）並抽樣非重疊 h 日區塊（獨立樣本）檢驗：
+  (1) 方向三維（ma_structure / macd / slope）各自獨立有號分 → 「前瞻報酬 > 0」單維 AUC，
+     以支援同權重平手的偏序規則對照權重排序。
+  (2) ADX 維度不具獨立方向（其正負號複製前三維合成 dir_sign），改於固定 dir_sign 下檢驗：
+     a. 加入 ADX 加權與 <20 打 0.6 折後的 net 相對純 dir_raw 的邊際 ΔAUC；
+     b. 原始無號 ADX 對「前三維方向命中（dir_sign × 報酬 > 0）」的確信度 AUC。
+  (3) 合成 net 分桶 → 非重疊前瞻報酬中位與勝率。
 純驗證、不改權重（如排序明顯不符才建議微調）。
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import warnings; warnings.filterwarnings("ignore")
-import logging; logging.disable(logging.CRITICAL)
+import logging
+import warnings
 import numpy as np
 
 from service.market_data import fetch_market_data
@@ -27,6 +30,8 @@ from core.bear_bottom import calculate_bear_bottom_indicators
 from core.trend_direction import compute_trend_score, WEIGHTS_TREND
 
 DIMS = ["ma_structure", "macd", "slope", "adx"]
+DIR_DIMS = ["ma_structure", "macd", "slope"]
+TRAIN_END = "2024-01-01"
 
 
 def auc(pos, neg):
@@ -48,7 +53,84 @@ def auc(pos, neg):
     return (rs - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg))
 
 
+def is_weight_auc_order_consistent(weights: dict, aucs: dict, dims=None) -> bool:
+    """檢驗嚴格高權重維度的 AUC 是否 >= 低權重維度；同權重平手時不依 dict 順序強加先後限制。"""
+    keys = list(dims) if dims is not None else list(aucs.keys())
+    for d1 in keys:
+        for d2 in keys:
+            if weights[d1] > weights[d2]:
+                a1, a2 = aucs.get(d1, float("nan")), aucs.get(d2, float("nan"))
+                if np.isnan(a1) or np.isnan(a2) or a1 < a2:
+                    return False
+    return True
+
+
+def compute_split_forward_returns(close, bar_indices, split_idx: int, h: int, open_prices=None):
+    """計算不跨 train/holdout 切點的前瞻 h 日報酬；若有 open 欄位則採次日開盤 open[k+1] 可執行進場。"""
+    close = np.asarray(close, dtype=float)
+    opens = np.asarray(open_prices, dtype=float) if open_prices is not None else None
+    n = len(close)
+    out = np.full(len(bar_indices), np.nan, dtype=float)
+    for pos, k in enumerate(bar_indices):
+        exit_idx = k + h
+        # Train 樣本必須在 split_idx 前收完前瞻窗，禁止跨切點偷看 holdout 價格
+        if k < split_idx and exit_idx >= split_idx:
+            continue
+        if exit_idx >= n or k + 1 >= n:
+            continue
+        entry = opens[k + 1] if (opens is not None and not np.isnan(opens[k + 1]) and opens[k + 1] > 0) else close[k]
+        if np.isnan(entry) or entry <= 0 or np.isnan(close[exit_idx]):
+            continue
+        out[pos] = close[exit_idx] / entry - 1.0
+    return out
+
+
+def select_non_overlapping_positions(bar_indices, valid_mask, step: int):
+    """在有效樣本中以至少間隔 step 根日線抽取非重疊區塊，避免重疊視窗虛增獨立樣本數 n。"""
+    chosen = []
+    last_k = None
+    for pos, (k, ok) in enumerate(zip(bar_indices, valid_mask)):
+        if not ok:
+            continue
+        if last_k is None or k - last_k >= step:
+            chosen.append(pos)
+            last_k = k
+    return np.array(chosen, dtype=int)
+
+
+def evaluate_adx_marginal_effect(dir_raw, nets, adx_vals, y):
+    """固定前三維合成方向 dir_sign，檢驗加入 ADX 加權與 <20 打 0.6 折相對純 dir_raw 的邊際提升。"""
+    dir_raw = np.asarray(dir_raw, dtype=float)
+    nets = np.asarray(nets, dtype=float)
+    adx_vals = np.asarray(adx_vals, dtype=float)
+    y = np.asarray(y, dtype=float)
+    m = ~np.isnan(y)
+
+    auc_dir_raw = auc(dir_raw[m & (y > 0)].tolist(), dir_raw[m & (y <= 0)].tolist())
+    auc_net = auc(nets[m & (y > 0)].tolist(), nets[m & (y <= 0)].tolist())
+
+    dir_sign = np.where(dir_raw > 0, 1.0, np.where(dir_raw < 0, -1.0, 0.0))
+    m_dir = m & (dir_sign != 0) & (~np.isnan(adx_vals))
+    hit = (dir_sign * y) > 0
+    conviction_auc = auc(
+        adx_vals[m_dir & hit].tolist(),
+        adx_vals[m_dir & (~hit)].tolist(),
+    )
+    ge20 = m_dir & (adx_vals >= 20.0)
+    lt20 = m_dir & (adx_vals < 20.0)
+    return {
+        "auc_dir_raw": auc_dir_raw,
+        "auc_net": auc_net,
+        "marginal_auc_lift": auc_net - auc_dir_raw,
+        "conviction_auc": conviction_auc,
+        "hit_rate_adx_ge20": float(hit[ge20].mean()) if ge20.any() else float("nan"),
+        "hit_rate_adx_lt20": float(hit[lt20].mean()) if lt20.any() else float("nan"),
+    }
+
+
 def main():
+    warnings.filterwarnings("ignore")
+    logging.disable(logging.CRITICAL)
     print("載入資料 …")
     btc, _ = fetch_market_data()
     btc = calculate_technical_indicators(btc)
@@ -57,10 +139,12 @@ def main():
     if btc.index.tz is not None:
         btc.index = btc.index.tz_localize(None)
     close = btc["close"].values.astype(float)
+    open_prices = btc["open"].values.astype(float) if "open" in btc.columns else None
     n = len(btc)
+    split = int(np.searchsorted(btc.index.values, np.datetime64(TRAIN_END)))
 
-    nets, dim_scores = [], {d: [] for d in DIMS}
-    fwd = {10: [], 20: []}
+    nets, dir_raws, adx_vals = [], [], []
+    dim_scores = {d: [] for d in DIMS}
     valid = []
     for k in range(250, n):
         sub = btc.iloc[max(0, k - 140):k + 1]
@@ -68,37 +152,58 @@ def main():
         nets.append(net)
         for d in DIMS:
             dim_scores[d].append(sig[d]["score"])
-        for h in (10, 20):
-            fut = close[k + 1:k + 1 + h]
-            fwd[h].append(fut[-1] / close[k] - 1 if len(fut) == h else np.nan)
+        dir_raws.append(sig["ma_structure"]["score"] + sig["macd"]["score"] + sig["slope"]["score"])
+        raw_adx = sig["adx"]["sub"].get("adx")
+        adx_vals.append(np.nan if raw_adx is None else float(raw_adx))
         valid.append(k)
+
     nets = np.array(nets, float)
+    dir_raws = np.array(dir_raws, float)
+    adx_vals = np.array(adx_vals, float)
+    valid_arr = np.array(valid, int)
 
     for h in (10, 20):
-        y = np.array(fwd[h], float)
-        m = ~np.isnan(y)
-        print(f"\n=== 前瞻 {h} 日 ===（n={m.sum()}）")
-        print("  各維有號分 → 『報酬>0』單維 AUC（排序對照權重）：")
-        aucs = {}
-        for d in DIMS:
-            s = np.array(dim_scores[d], float)
-            pos = s[m & (y > 0)]; neg = s[m & (y <= 0)]
-            a = auc(pos.tolist(), neg.tolist())
-            aucs[d] = a
-            print(f"    {d:13s} 權重 {WEIGHTS_TREND[d]:>2}  AUC={a:.3f}")
-        w_order = sorted(WEIGHTS_TREND, key=lambda d: -WEIGHTS_TREND[d])
-        a_order = sorted(DIMS, key=lambda d: -(aucs[d] if aucs[d] == aucs[d] else 0))
-        print(f"    權重排序 {w_order}")
-        print(f"    AUC 排序 {a_order}  {'✓ 一致' if w_order == a_order else '✗ 不一致（可考慮微調）'}")
-        print("  合成 net 分桶 → 前瞻報酬中位：")
-        for lo, hi, lbl in [(-101, -50, "強空"), (-50, -20, "空"), (-20, 20, "中性"),
-                            (20, 50, "多"), (50, 101, "強多")]:
-            mm = m & (nets >= lo) & (nets < hi)
-            if mm.sum() > 10:
-                print(f"    {lbl:6s} n={mm.sum():4d}  報酬中位 {np.median(y[mm])*100:+5.1f}%  "
-                      f"勝率 {(y[mm]>0).mean()*100:3.0f}%")
+        y_all = compute_split_forward_returns(close, valid_arr, split_idx=split, h=h, open_prices=open_prices)
+        for seg_name, seg_mask in [("Train (<" + TRAIN_END + ")", valid_arr < split),
+                                   ("Holdout (>=" + TRAIN_END + ")", valid_arr >= split)]:
+            m_ov = seg_mask & (~np.isnan(y_all))
+            idx_blk = select_non_overlapping_positions(valid_arr, m_ov, step=h)
+            print(f"\n=== 前瞻 {h} 日｜{seg_name} ===（非重疊區塊 n={len(idx_blk)}，重疊日數={int(m_ov.sum())}）")
+            if len(idx_blk) == 0:
+                print("  （無有效非重疊樣本）")
+                continue
 
-    print("\n結論：net 分桶報酬若隨趨勢單調遞增 → 趨勢分方向有效；各維 AUC 排序與權重大致一致 → 權重合理。")
+            yb = y_all[idx_blk]
+            print("  [1] 獨立方向三維有號分 → 『報酬>0』單維 AUC（對照權重偏序）：")
+            aucs = {}
+            for d in DIR_DIMS:
+                sb = np.array(dim_scores[d], float)[idx_blk]
+                a = auc(sb[yb > 0].tolist(), sb[yb <= 0].tolist())
+                aucs[d] = a
+                print(f"    {d:13s} 權重 {WEIGHTS_TREND[d]:>2}  AUC={a:.3f}")
+            consistent = is_weight_auc_order_consistent(WEIGHTS_TREND, aucs, DIR_DIMS)
+            w_order = sorted(DIR_DIMS, key=lambda d: -WEIGHTS_TREND[d])
+            a_order = sorted(DIR_DIMS, key=lambda d: -(aucs[d] if aucs[d] == aucs[d] else 0))
+            print(f"    方向三維權重排序 {w_order} vs AUC 排序 {a_order}  "
+                  f"{'✓ 一致' if consistent else '✗ 不一致（可考慮微調）'}")
+
+            adx_ev = evaluate_adx_marginal_effect(dir_raws[idx_blk], nets[idx_blk], adx_vals[idx_blk], yb)
+            print("  [2] 固定 dir_sign 下 ADX 加權與 <20 打折之邊際效果：")
+            print(f"    純 dir_raw AUC={adx_ev['auc_dir_raw']:.3f} → 完整 net AUC={adx_ev['auc_net']:.3f} "
+                  f"(邊際 ΔAUC={adx_ev['marginal_auc_lift']:+.3f})")
+            print(f"    無號 ADX 對方向命中確信度 AUC={adx_ev['conviction_auc']:.3f}｜"
+                  f"命中率 ADX>=20: {adx_ev['hit_rate_adx_ge20']*100:.1f}% vs ADX<20: {adx_ev['hit_rate_adx_lt20']*100:.1f}%")
+
+            nb = nets[idx_blk]
+            print("  [3] 合成 net 分桶（非重疊區塊）→ 前瞻報酬中位：")
+            for lo, hi, lbl in [(-101, -50, "強空"), (-50, -20, "空"), (-20, 20, "中性"),
+                                (20, 50, "多"), (50, 101, "強多")]:
+                mm = (nb >= lo) & (nb < hi)
+                if mm.sum() >= 3:
+                    print(f"    {lbl:6s} n={mm.sum():4d}  報酬中位 {np.median(yb[mm])*100:+5.1f}%  "
+                          f"勝率 {(yb[mm]>0).mean()*100:3.0f}%")
+
+    print("\n結論：分別於 train 與 holdout 非重疊區塊檢視方向三維排序、ADX 邊際 ΔAUC 及 net 分桶單調性。")
 
 
 if __name__ == "__main__":

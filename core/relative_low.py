@@ -6,14 +6,15 @@ core/relative_low.py  ·  v1.0
 本檔）、未來 LINE 抄底推播共用，杜絕邏輯漂移。
 
 五維抄底評分（0–96），權重經 tests/relative_low_backtest.py 敏感度測試（鏡像逃頂版方法）
-拍板，與逃頂**非對稱**——實證顯示底部側「長週期深跌」判別力最強（AUC 0.662），
+拍板，與逃頂**非對稱**——實證顯示底部側「長週期深跌」判別力最強（AUC 0.662；2026-12-30 口徑修正，尚未重跑），
 故給最高權重；頂部側則以「合約過熱」為首。這個非對稱本身即實證發現：
 底部靠「估值便宜」（長週期指標），頂部靠「槓桿過熱」（合約指標）。
 
 ⚠️ 維度權重狀態：
   - cycle（長週期深跌）/ technical / sentiment 為可回測維度（見 backtest）。
   - onchain（SOPR）2026-06 敏感度驗證通過：單維方向正確（AUC 0.585）、加入合成無害且隨
-    onchain 權重單調有益、門檻命中穩定（tests/relative_low_backtest.py::validate_unfitted_dims）
+    onchain 權重單調有益、門檻命中穩定（tests/relative_low_backtest.py::validate_unfitted_dims；
+    2026-12-30 口徑修正，尚未重跑）
     → 已移出 UNFITTED；ETF 子項僅 2024+ 資料薄，沿用專家權重。
   - macro（總經順風）2026-12-30 移除：dovish flags 對相對底部全期 AUC 0.448（方向反），
     事件臨近沒有方向；見 WEIGHTS_LOW 上方註解。UNFITTED_DIMS_LOW 仍為空。

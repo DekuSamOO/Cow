@@ -15,7 +15,7 @@ tests/radar_decision_bench.py
   radar_subitem_audit  量「單一子項」的觸發率／AUC → 這個子項有沒有訊號
   本檔                 量「總分」的門檻決策品質   → 照這個分數操作會對幾次、漏幾次、提前幾天
 子項全部及格不代表總分可用，反之亦然。2026-08-26 實例：逃頂總分 AUC 0.624 看似及格，
-但生產門檻 45 的 recall 只有 14%——它在 86% 的頂完全沒響，**子項 AUC 表看不出這件事**。
+但生產門檻 45 的 recall 只有 14%——它在 86% 的頂完全沒響，**子項 AUC 表看不出這件事**（2026-12-30 口徑修正，尚未重跑）。
 
 回放口徑（誠實列出不可得，不假裝有數字）：
   加密  OI 分位／BTC.D／macro 無長史 → 一律 None（與線上灰燈一致）；其餘 PiT 截斷後全餵
@@ -33,8 +33,10 @@ import numpy as np
 import pandas as pd
 
 from tests.radar_eval_standard import (realized_sigma_h, swing_events, base_rate,
-                                       auc, print_threshold_table, event_window_mask,
-                                       ORDER, H, K_TOP, K_BOT, LEAD, GRACE)
+                                       auc, event_window_auc, format_threshold_rows,
+                                       print_threshold_table, event_window_mask,
+                                       eval_valid_mask, ORDER, H, VOL_LOOKBACK,
+                                       K_TOP, K_BOT, LEAD, GRACE)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAIN_END = "2024-01-01"
@@ -118,49 +120,75 @@ def replay_us(df):
 # 評估
 # ══════════════════════════════════════════════════════════════════════════
 def evaluate(label, scores: pd.DataFrame, close: pd.Series, thresholds_top,
-             thresholds_low, train_end=TRAIN_END, quiet=False):
+             thresholds_low, train_end=TRAIN_END, quiet=False,
+             horizon: int = H, vol_lookback: int = VOL_LOOKBACK):
     """對一個標的的 top/low 兩條分數序列做完整評估 → dict。"""
+    # 先在未裁切的完整 close 上算完滾動波動率再對齊 scores.index，保留前段暖機日線（C1-4）
+    sig = realized_sigma_h(close, h=horizon, lookback=vol_lookback).reindex(scores.index)
     close = close.reindex(scores.index)
-    sig = realized_sigma_h(close)
     out = {}
     for side, col, is_top, ths in (("逃頂", "top", True, thresholds_top),
                                    ("抄底", "low", False, thresholds_low)):
         s = scores[col].astype(float)
-        ev = swing_events(close.values, is_top, sigma_h=sig.values)
-        n = len(s)
-        win = event_window_mask(ev, n, is_top)
-        far = ~event_window_mask(ev, n, is_top) if not len(ev) else np.array(
-            [min((abs(i - e) for e in ev), default=999) > LEAD for i in range(n)])
+        n_full = len(s)
+        ev = swing_events(close.values, is_top, sigma_h=sig.values, horizon=horizon)
+        # 一併剔除前段 sig=NaN 與尾端標不出事件的列（C1-4、C1-5）
+        valid = eval_valid_mask(n_full, sig.values, horizon=horizon) & np.isfinite(s.values)
+        n = int(valid.sum())
+        n_ev = sum(bool(valid[e]) for e in ev)
+        win = event_window_mask(ev, n_full, is_top) & valid
+        far_raw = ~event_window_mask(ev, n_full, is_top) if not len(ev) else np.array(
+            [min((abs(i - e) for e in ev), default=999) > LEAD for i in range(n_full)])
+        far = far_raw & valid
         a_all = auc(s.values[win], s.values[far])
-        tr = s.index < train_end
+        tr = np.asarray(s.index < train_end, bool)
         a_tr = auc(s.values[win & tr], s.values[far & tr])
         a_ho = auc(s.values[win & ~tr], s.values[far & ~tr])
-        ev_scores = s.values[[e for e in ev if 0 <= e < n]] if ev else np.array([])
-        rec = {"n_days": n, "n_events": len(ev),
-               "events_per_year": round(len(ev) / max((s.index[-1] - s.index[0]).days / 365.25, 1e-9), 2),
+        # 計時指標改看事件窗峰值對照等長非事件窗峰值，避免窗內未亮日把 AUC 壓向 0.5（C1-6）
+        ev_a_all = event_window_auc(s.values, ev, is_top, valid_mask=valid)
+        ev_a_tr = event_window_auc(s.values, ev, is_top, valid_mask=valid & tr)
+        ev_a_ho = event_window_auc(s.values, ev, is_top, valid_mask=valid & ~tr)
+        s_valid = s[valid]
+        ev_scores = s.values[[e for e in ev if 0 <= e < n_full and valid[e]]] if ev else np.array([])
+        span_years = ((s_valid.index[-1] - s_valid.index[0]).days / 365.25) if n >= 2 else 0.0
+        rec = {"n_days": n, "n_events": n_ev,
+               "events_per_year": round(n_ev / max(span_years, 1e-9), 2) if n >= 2 else 0.0,
                "auc_all": None if not np.isfinite(a_all) else round(a_all, 3),
                "auc_train": None if not np.isfinite(a_tr) else round(a_tr, 3),
                "auc_holdout": None if not np.isfinite(a_ho) else round(a_ho, 3),
-               "score_p50": float(np.nanpercentile(s.values, 50)),
-               "score_p95": float(np.nanpercentile(s.values, 95)),
-               "score_max": float(np.nanmax(s.values)),
+               "event_auc_all": None if not np.isfinite(ev_a_all) else round(ev_a_all, 3),
+               "event_auc_train": None if not np.isfinite(ev_a_tr) else round(ev_a_tr, 3),
+               "event_auc_holdout": None if not np.isfinite(ev_a_ho) else round(ev_a_ho, 3),
+               "score_p50": float(np.nanpercentile(s_valid.values, 50)) if n else float("nan"),
+               "score_p95": float(np.nanpercentile(s_valid.values, 95)) if n else float("nan"),
+               "score_max": float(np.nanmax(s_valid.values)) if n else float("nan"),
                "event_score_median": float(np.median(ev_scores)) if len(ev_scores) else None,
                "event_score_max": float(np.max(ev_scores)) if len(ev_scores) else None}
         if not quiet:
             print()
             print("  【%s %s】n=%d 日｜事件 %d 次（%.2f 次/年）"
-                  % (label, side, n, len(ev), rec["events_per_year"]))
-            print("  AUC 全期 %s｜train %s｜holdout %s"
+                  % (label, side, n, n_ev, rec["events_per_year"]))
+            print("  池化日 AUC 全期 %s｜train %s｜holdout %s"
                   % (rec["auc_all"], rec["auc_train"], rec["auc_holdout"]))
+            print("  事件窗 AUC 全期 %s｜train %s｜holdout %s"
+                  % (rec["event_auc_all"], rec["event_auc_train"], rec["event_auc_holdout"]))
             print("  分數：全期 P50 %.0f／P95 %.0f／max %.0f｜事件當天中位 %s／max %s"
                   % (rec["score_p50"], rec["score_p95"], rec["score_max"],
                      "—" if rec["event_score_median"] is None else "%.0f" % rec["event_score_median"],
                      "—" if rec["event_score_max"] is None else "%.0f" % rec["event_score_max"]))
-            rec.update(print_threshold_table("", s.values, ev, is_top, ths))
+            rec.update(print_threshold_table("", s.values, ev, is_top, ths, valid_mask=valid))
         else:
-            rec["base_rate"] = base_rate(ev, n, is_top)
+            # quiet 模式仍計算完整門檻表（precision/lift/recall），不跳過事件級指標（C1-6）
+            rec.update(format_threshold_rows(s.values, ev, is_top, ths, valid_mask=valid))
         out[col] = rec
     return out
+
+
+def _threshold_row(rows, target_thr=40):
+    for row in (rows or []):
+        if row.get("threshold") == target_thr:
+            return row
+    return (rows or [None])[0]
 
 
 def main():
@@ -195,23 +223,36 @@ def main():
         agg = {"top": [], "low": []}
         for t, df in prices.items():
             sc = replay_us(df)
-            r = evaluate(t, sc, df["close"], [30, 40, 50, 60], [30, 40, 50, 60], quiet=True)
+            # 美股屬計時指標，不設 quiet=True 隱藏門檻表，主看事件級 recall/lift 與事件窗 AUC（C1-6）
+            r = evaluate(t, sc, df["close"], [30, 40, 50, 60], [30, 40, 50, 60], quiet=False)
             out["us_%s" % t] = r
             for k in ("top", "low"):
                 agg[k].append((t, r[k]))
         for k, side, is_top in (("top", "逃頂", True), ("low", "抄底", False)):
             print()
-            print("  【美股 %s】各標的（quiet 模式，只報關鍵指標）" % side)
-            print("  %-8s %-8s %-11s %-11s %-11s %s"
-                  % ("標的", "事件數", "AUC全期", "AUC holdout", "隨機基準", "事件當天中位分"))
+            print("  【美股 %s】各標的彙總（計時指標主看門檻 40 事件級 recall / lift 與事件窗峰值 AUC）" % side)
+            print("  %-8s %-8s %-11s %-11s %-12s %-10s %-10s %s"
+                  % ("標的", "事件數", "事件窗AUC", "池化日AUC", "門檻40 recall", "門檻40 lift", "隨機基準", "事件當天中位分"))
             for t, r in agg[k]:
-                print("  %-8s %-8d %-11s %-11s %-11s %s"
-                      % (t, r["n_events"], r["auc_all"], r["auc_holdout"],
-                         "%.0f%%" % (r["base_rate"] * 100) if np.isfinite(r["base_rate"]) else "—",
+                row40 = _threshold_row(r.get("rows"), 40)
+                rec_s = "—" if not row40 or row40.get("recall") is None else "%.0f%%" % (row40["recall"] * 100)
+                lift_s = "—" if not row40 or row40.get("lift") is None else "%.2fx" % row40["lift"]
+                br = r.get("base_rate")
+                br_s = "%.0f%%" % (br * 100) if (br is not None and np.isfinite(br)) else "—"
+                print("  %-8s %-8d %-11s %-11s %-12s %-10s %-10s %s"
+                      % (t, r["n_events"], r["event_auc_all"], r["auc_all"],
+                         rec_s, lift_s, br_s,
                          "—" if r["event_score_median"] is None else "%.0f" % r["event_score_median"]))
-            aucs = [r["auc_all"] for _, r in agg[k] if r["auc_all"] is not None]
-            if aucs:
-                print("  → 跨標的 AUC 中位 %.3f（0.5＝無訊號）" % float(np.median(aucs)))
+            ev_aucs = [r["event_auc_all"] for _, r in agg[k] if r.get("event_auc_all") is not None]
+            recs = [_threshold_row(r.get("rows"), 40)["recall"] for _, r in agg[k]
+                    if _threshold_row(r.get("rows"), 40) and _threshold_row(r.get("rows"), 40).get("recall") is not None]
+            lifts = [_threshold_row(r.get("rows"), 40)["lift"] for _, r in agg[k]
+                     if _threshold_row(r.get("rows"), 40) and _threshold_row(r.get("rows"), 40).get("lift") is not None]
+            if ev_aucs or recs:
+                print("  → 跨標的中位：事件窗 AUC %s｜門檻 40 recall %s｜lift %s"
+                      % ("—" if not ev_aucs else "%.3f" % float(np.median(ev_aucs)),
+                         "—" if not recs else "%.0f%%" % (float(np.median(recs)) * 100),
+                         "—" if not lifts else "%.2fx" % float(np.median(lifts))))
 
     if "tw" in assets:
         print()

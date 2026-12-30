@@ -30,7 +30,8 @@ import pandas as pd
 from core.relative_low_tw import compute_relative_low_tw, WEIGHTS_LOW_TW
 from tests.radar_bench_tw import (TW_DB, DEFAULT_STOCKS, WARMUP, DIV_WINDOW,
                                   load_stock)
-from tests.radar_eval_standard import realized_sigma_h, swing_events, auc, event_window_mask, LEAD
+from tests.radar_eval_standard import (realized_sigma_h, swing_events, eval_valid_mask, auc,
+                                       event_window_mask, LEAD)
 
 TRAIN_END = pd.Timestamp("2024-01-01")
 
@@ -61,7 +62,7 @@ def main():
         print("找不到 climber DB：%s" % TW_DB)
         return
     con = sqlite3.connect(f"file:{TW_DB}?mode=ro", uri=True)
-    parts, evs, closes = [], [], []
+    parts, evs, closes, valids = [], [], [], []
     off = 0
     for sid in DEFAULT_STOCKS:
         loaded = load_stock(con, sid)
@@ -70,9 +71,10 @@ def main():
         df, fin_chg, inst, pe, pb, tdcc = loaded
         d = replay_dims(df, fin_chg, inst, pe, pb, tdcc)
         close = df["close"].reindex(d.index)
-        sig = realized_sigma_h(close)
+        sig = realized_sigma_h(df["close"]).reindex(d.index)   # 先用完整歷史暖機再對齊
         ev = swing_events(close.values, False, sigma_h=sig.values)
         parts.append(d)
+        valids.append(eval_valid_mask(len(d), sig.values))
         evs += [e + off for e in ev]
         closes.append(close)
         off += len(d)
@@ -90,10 +92,13 @@ def main():
     far[:] = True
     for e in ev_arr:
         far[max(0, e - LEAD):min(n, e + 8)] = False
+    valid = np.concatenate(valids)       # 尾端與暖機段標不出事件，不當負樣本
+    win &= valid
+    far &= valid
 
     print()
     print("=" * 92)
-    print("台股抄底逐維體檢（%d 檔合併，n=%d 日，事件 %d 次）" % (len(parts), n, len(evs)))
+    print("台股抄底逐維體檢（%d 檔合併，n=%d 日，事件 %d 次）" % (len(parts), n, sum(bool(valid[e]) for e in evs)))
     print("=" * 92)
     print("%-14s %-7s %-10s %-10s %-10s %s"
           % ("維度", "配分", "觸發率", "滿分率", "AUC", "判定"))

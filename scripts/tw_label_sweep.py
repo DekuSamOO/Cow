@@ -13,6 +13,7 @@ scripts/tw_label_sweep.py  ·  台股維度 v0.3 弱維強化 — P4 labeling �
   移動幅度混淆    = raw_high 與 raw_low 同時 >0.55（雙向）→ 只是「會大動」代理，非逃頂
   複驗估值絕對>分位 = PE/PB 絕對 vs 分位的 raw_high 比較
 
+範圍 2024～2026（啟發／選模集，非未見 OOS；≥2027 封存不看）。
 複用 tw_variant_backtest.build_variants（變體只建一次）+ tw_dim_backtest.auc/per_stock_pctile。
 """
 import os
@@ -21,7 +22,9 @@ import sys
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from tw_dim_backtest import auc, per_stock_pctile          # noqa: E402
+from tw_dim_backtest import (  # noqa: E402
+    auc, per_stock_pctile, label_end_dates, split_time_periods, _HOLDOUT, _SURVIVOR_NOTE_TW,
+)
 from tw_variant_backtest import build_variants, _PANEL, _SPLIT, _W  # noqa: E402
 
 _REVS = (0.12, 0.15, 0.18, 0.25)
@@ -62,7 +65,9 @@ def main():
     df["is_swing_low"] = df["price"] <= roll_min
     df["is_swing_high"] = df["price"] >= roll_max
 
-    test = df[df["Date"] >= _SPLIT].copy()
+    # ≥2027 封存。每個持有期各切一次：只用最長那個切，資料尾端的 30／60 日標籤會漏看到 2027
+    tests = {h: split_time_periods(df.assign(label_end=label_end_dates(df, fwd_days=h)),
+                                   split=_SPLIT, holdout=_HOLDOUT)["select"] for h in _HOLDS}
     configs = [(rev, h) for h in _HOLDS for rev in _REVS]
     hdr = "  ".join(f"{int(r*100)}%/{h}d" for r, h in configs)
 
@@ -73,6 +78,7 @@ def main():
         for name, col in _DIMS:
             cells = []
             for rev, h in configs:
+                test = tests[h]
                 fr = test[test[is_swing] & test[f"fwd{h}"].notna()]
                 real = (fr[f"fwd{h}"] <= -rev) if side == "high" else (fr[f"fwd{h}"] >= rev)
                 a, n1, n0 = auc(fr[col], real, True)   # raw：高值→真事件
@@ -83,6 +89,7 @@ def main():
     sweep("low")
     print("\n判讀：方向性逃頂訊號=逃頂列穩>0.55且抄底列≈0.5；移動幅度混淆=兩側同時>0.55。"
           "\n      18%/60d 對應 baseline 設定。成交量分位若逃頂穩>0.55、抄底穩≈0.5 即過關。")
+    print(_SURVIVOR_NOTE_TW)
 
 
 if __name__ == "__main__":
