@@ -1,7 +1,7 @@
 import json
 import logging
 from datetime import datetime
-from config import ESCAPE_ALERT_TIERS
+from config import ESCAPE_ALERT_THRESHOLD, ESCAPE_ALERT_TIERS
 from core.season_forecast import STATS as _SEASON_STATS
 
 logger = logging.getLogger(__name__)
@@ -174,7 +174,7 @@ def _build_escape_box(s):
                 {"type": "box", "layout": "vertical", "flex": 100 - left_flex, "backgroundColor": "#E0E0E0", "contents": []},
             ]},
             *rows,
-            {"type": "text", "text": "≥60 觸發逃頂警報｜風險量表非精準擇時，OI/BTC.D 歷史累積中",
+            {"type": "text", "text": f"≥{ESCAPE_ALERT_THRESHOLD} 觸發逃頂警報｜風險量表非精準擇時，OI/BTC.D 歷史累積中",
              "color": "#AAAAAA", "size": "xxs", "margin": "sm", "wrap": True},
         ],
     }
@@ -304,7 +304,7 @@ def _build_swing_radar_box(s):
                 "color": "#999999", "size": "xxs", "margin": "xs", "wrap": True,
             })
     contents.append(
-        {"type": "text", "text": "≥60 觸發逃頂／抄底警報 · 風險量表非精準擇時 · 倉位未擬合僅供參考",
+        {"type": "text", "text": f"逃頂 ≥{ESCAPE_ALERT_THRESHOLD} 觸發警報 · 風險量表非精準擇時 · 倉位未擬合僅供參考",
          "color": "#AAAAAA", "size": "xxs", "margin": "sm", "wrap": True})
     return {
         "type": "box", "layout": "vertical", "margin": "lg",

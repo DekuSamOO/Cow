@@ -118,8 +118,7 @@ def render_realtime_overview(
         _c3.caption("來源：即時 API 連線失敗")
 
     if m.tvl_is_real:
-        _tvl_display = f"${_tvl_val/1e9:.2f}B" if _tvl_val > 1e9 else f"${_tvl_val:.2f}M"
-        _c4.metric("🏦 BTC 生態 TVL", _tvl_display, "↑ 鏈上活躍" if _tvl_val > 0 else "—")
+        _c4.metric("🏦 BTC 生態 TVL", f"${_tvl_val:.2f}B")      # 上游已換算成十億美元
         _c4.caption(f"來源：{m.tvl_source}")
     else:
         _c4.metric("🏦 BTC 生態 TVL", "—", "⚠️ 資料暫缺")

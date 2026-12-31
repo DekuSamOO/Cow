@@ -40,9 +40,13 @@ from core.bottom_floors import compute_all_bottom_estimates
 from handler.components._utils import stop_if_no_indicators
 from core.action_ensemble import compute_composite_action, POSITION_NOTE, CRYPTO_ACTION_NOTES
 from core.relative_high import (compute_relative_high, compute_cycle_top_estimates,
-                                compute_cycle_top_state, FUNDING_HOT_8H, FUNDING_BASELINE_8H)
+                                compute_cycle_top_state, FUNDING_HOT_8H, FUNDING_BASELINE_8H,
+                                TOP_LEVEL_SEVERE, TOP_LEVEL_HOT, TOP_LEVEL_WARM, TOP_LEVEL_NEUTRAL,
+                                WEIGHTS as WEIGHTS_HIGH)
 from core.relative_low import (compute_relative_low, LOW_LEVEL_STRONG, LOW_LEVEL_VALUE,
-                               LOW_LEVEL_COOL, LOW_LEVEL_NEUTRAL, LOW_VETO_VALIDATED)
+                               LOW_LEVEL_COOL, LOW_LEVEL_NEUTRAL, LOW_VETO_VALIDATED, WEIGHTS_LOW)
+from config import ESCAPE_ALERT_THRESHOLD
+from core.pit_ladder import DEFAULT_MIN_OBS as PCT_MIN_OBS, DEFAULT_WINDOW as PCT_WINDOW_DAYS, LADDER_LOW
 from core.trend_direction import compute_trend_direction
 from service.bottom_metrics import get_latest_bottom_metrics, fetch_hashrate_history_ths, format_metric_dates
 from service.etf_flow import get_etf_flow_summary
@@ -302,9 +306,11 @@ def _render_escape_block(btc, curr, funding_rate, fng_val, realtime_data):
                'font': {'size': 16}},
         gauge={'axis': {'range': [0, 100]}, 'bar': {'color': color}, 'bgcolor': '#1e1e1e',
                'borderwidth': 2, 'bordercolor': '#333',
-               'steps': [{'range': [0, 25], 'color': '#1a3a1a'}, {'range': [25, 45], 'color': '#2a2a2a'},
-                         {'range': [45, 60], 'color': '#3a3a1a'}, {'range': [60, 75], 'color': '#3a2a1a'},
-                         {'range': [75, 100], 'color': '#3a1a1a'}],
+               'steps': [{'range': [0, TOP_LEVEL_NEUTRAL], 'color': '#1a3a1a'},
+                         {'range': [TOP_LEVEL_NEUTRAL, TOP_LEVEL_WARM], 'color': '#2a2a2a'},
+                         {'range': [TOP_LEVEL_WARM, TOP_LEVEL_HOT], 'color': '#3a3a1a'},
+                         {'range': [TOP_LEVEL_HOT, TOP_LEVEL_SEVERE], 'color': '#3a2a1a'},
+                         {'range': [TOP_LEVEL_SEVERE, 100], 'color': '#3a1a1a'}],
                'threshold': {'line': {'color': '#fff', 'width': 3}, 'thickness': 0.75, 'value': score}}))
     gauge.update_layout(height=260, template='plotly_dark', paper_bgcolor='#0e1117', font={'color': 'white'})
     eg1, eg2 = st.columns([1, 1])
@@ -314,14 +320,15 @@ def _render_escape_block(btc, curr, funding_rate, fng_val, realtime_data):
         st.markdown(f'### {level}')
         st.markdown(f'**評分: {score}/100**')
         st.info(f'📋 **操作建議**: {rh["escape_action"]}')
-        st.markdown("""
+        # 門檻由 core.relative_high 的常數生成，不寫死（這張表停在重校前的 75/60 直到 2026-12-31）
+        st.markdown(f"""
         | 分數 | 狀態 | 行動 |
         |------|------|------|
-        | 75-100 | 強烈逃頂 | 分批止盈/對沖 |
-        | 60-75 | 明確過熱 | 減倉、收緊止盈 |
-        | 45-60 | 偏熱警戒 | 停止加倉 |
-        | 25-45 | 中性 | 正常持有 |
-        | 0-25 | 無過熱 | — |
+        | {TOP_LEVEL_SEVERE}-100 | 強烈逃頂 | 分批止盈/對沖 |
+        | {TOP_LEVEL_HOT}-{TOP_LEVEL_SEVERE} | 明確過熱 | 減倉、收緊止盈 |
+        | {TOP_LEVEL_WARM}-{TOP_LEVEL_HOT} | 偏熱警戒 | 停止加倉 |
+        | {TOP_LEVEL_NEUTRAL}-{TOP_LEVEL_WARM} | 中性 | 正常持有 |
+        | 0-{TOP_LEVEL_NEUTRAL} | 無過熱 | — |
         """)
 
     # 五維卡片
@@ -385,16 +392,18 @@ def _render_dip_block(btc, curr, funding_rate, fng_val, realtime_data):
     level, color = rl['low_level'], rl['low_color']
     sig = rl['low_signals']
 
-    st.caption('五維加權 0–100（長週期深跌＋合約超冷＋技術回穩＋情緒恐慌＋鏈上吸籌），分數越高越低估。')
+    st.caption(f'五維加權 0–{sum(WEIGHTS_LOW.values())}（長週期深跌＋合約超冷＋技術回穩＋情緒恐慌＋鏈上吸籌），分數越高越低估。')
     gauge = go.Figure(go.Indicator(
         mode='gauge+number', value=score,
         title={'text': "波段抄底評分<br><span style='font-size:0.8em;color:gray'>Swing Dip-Buy</span>",
                'font': {'size': 16}},
         gauge={'axis': {'range': [0, 100]}, 'bar': {'color': color}, 'bgcolor': '#1e1e1e',
                'borderwidth': 2, 'bordercolor': '#333',
-               'steps': [{'range': [0, 25], 'color': '#3a1a1a'}, {'range': [25, 45], 'color': '#2a2a2a'},
-                         {'range': [45, 60], 'color': '#3a3a1a'}, {'range': [60, 75], 'color': '#1a3a1a'},
-                         {'range': [75, 100], 'color': '#0a3a2a'}],
+               'steps': [{'range': [0, LOW_LEVEL_NEUTRAL], 'color': '#3a1a1a'},
+                         {'range': [LOW_LEVEL_NEUTRAL, LOW_LEVEL_COOL], 'color': '#2a2a2a'},
+                         {'range': [LOW_LEVEL_COOL, LOW_LEVEL_VALUE], 'color': '#3a3a1a'},
+                         {'range': [LOW_LEVEL_VALUE, LOW_LEVEL_STRONG], 'color': '#1a3a1a'},
+                         {'range': [LOW_LEVEL_STRONG, 100], 'color': '#0a3a2a'}],
                'threshold': {'line': {'color': '#fff', 'width': 3}, 'thickness': 0.75, 'value': score}}))
     gauge.update_layout(height=260, template='plotly_dark', paper_bgcolor='#0e1117', font={'color': 'white'})
     dg1, dg2 = st.columns([1, 1])
@@ -475,44 +484,49 @@ def _render_composite_action(td, rh, rl):
     st.caption(f"⚠️ {POSITION_NOTE}；三軸 = 趨勢方向 × 逃頂 × 抄底，與 LINE 推播同源 core/action_ensemble。")
 
 
-# 完整評分標準（與 core/relative_high、core/relative_low 的閾值同步——改 core 閾值時一併更新此表）
-_ESCAPE_RUBRIC_MD = """
-**🚨 逃頂評分 · 五維計分標準**（滿分 100，分數越高越過熱；命中較高門檻者取該檔分數）
+# 完整評分標準。維度滿分與等級由 core 常數生成；子項門檻是手寫的，
+# 由 tests/test_compass_rubric.py 逐格餵進計分函式核對，改 core 門檻沒改這裡會轉紅。
+_ESCAPE_RUBRIC_MD = f"""
+**🚨 逃頂評分 · 五維計分標準**（各維合計 {sum(WEIGHTS_HIGH.values())}、總分以 100 為上限，分數越高越過熱；命中較高門檻者取該檔分數）
 
 | 維度（滿分） | 子項 | 計分門檻 |
 |---|---|---|
-| ① 合約過熱 **30** | 資金費率年化 (20) | ≥50%→20｜≥40%→17｜≥30%→14｜≥20%→6｜≥12%→2｜<12%→0｜負費率→0 |
-| | OI 分位 (10) | 近期新高 / ≥95 分位→10｜≥85→7｜≥70→4｜其餘→0 |
-| ② 技術衰竭 **25** | 頂背離 (18) | RSI+MACD 雙頂背離→18｜單指標背離→8~12｜無→0 |
+| ① 合約過熱 **{WEIGHTS_HIGH['derivatives']}** | 資金費率年化 (20) | ≥50%→20｜≥40%→17｜≥30%→14｜≥20%→6｜≥12%→2｜<12%→0｜負費率→0 |
+| | OI 分位 (10) | 近期新高 / ≥95 分位→10｜≥85→7｜≥70→4｜其餘→0。資費 ≥30% 但 OI 低於 70 分位時，資費分打 75 折 |
+| ② 技術衰竭 **{WEIGHTS_HIGH['technical']}** | 頂背離 (18) | RSI+MACD 雙頂背離→18｜單指標背離→8~12｜無→0 |
 | | RSI_14 超買 (7) | ≥80→7｜≥75→5｜≥70→3｜其餘→0 |
-| ③ 鏈上派發 **20**〔未擬合〕 | ETF 連續流出 (12) | ≥10日→12｜≥7日→10｜≥5日→7｜≥3日→4｜1–2日→2｜淨流入→0 |
+| ③ 鏈上派發 **{WEIGHTS_HIGH['onchain']}**〔ETF·SOPR未擬合〕 | ETF 連續流出 (12) | ≥10日→12｜≥7日→10｜≥5日→7｜≥3日→4｜≥1日→2｜其餘→0 |
 | | SOPR (8) | ≥1.08→8｜≥1.05→6｜≥1.03→4｜≥1.01→2｜其餘→0 |
-| ④ 情緒過熱 **15** | F&G 貪婪 (10) | ≥90→10｜≥80→8｜≥75→5｜≥70→3｜其餘→0 |
+| | MVRV-Z (6) | ≥7→6｜≥5→4｜≥3→2｜其餘→0 |
+| ④ 情緒過熱 **{WEIGHTS_HIGH['sentiment']}** | F&G 貪婪 (10) | ≥90→10｜≥80→8｜≥75→5｜≥70→3｜其餘→0 |
 | | BTC.D 下降 (5) | 下降 / ≤−1.0pp→5｜≤−0.5pp→3｜其餘→0 |
-| ⑤ 總經逆風 **7** | 通膨/就業 hawkish (7) | 通膨升溫 +4、就業強勁 +3（上限 7）；7 日內有重大數據只提示、不計分 |
+| ⑤ 總經逆風 **{WEIGHTS_HIGH['macro']}** | 通膨/就業 hawkish (7) | 通膨升溫 +4、就業強勁 +3（上限 7）；7 日內有重大數據只提示、不計分 |
 
-等級：≥75 強烈逃頂｜≥60 明確過熱（觸發 LINE 逃頂警報）｜≥45 偏熱警戒｜≥25 中性｜<25 無過熱
+等級：≥{TOP_LEVEL_SEVERE} 強烈逃頂｜≥{TOP_LEVEL_HOT} 明確過熱｜≥{TOP_LEVEL_WARM} 偏熱警戒｜≥{TOP_LEVEL_NEUTRAL} 中性｜<{TOP_LEVEL_NEUTRAL} 無過熱。LINE 逃頂警報從 {ESCAPE_ALERT_THRESHOLD} 分起觸發，看的是 LINE 端的分數（不含 OI，可能和本頁不同），同一天最多一次。
 """
 
-_LOW_RUBRIC_MD = """
-**🟢 抄底評分 · 五維計分標準**（滿分 100，分數越高越低估；命中較低門檻者取該檔分數）
+_LOW_PCT_TEXT = '｜'.join(f'最低 {p:.0f}%→滿分的 {frac:.0%}' for p, frac in LADDER_LOW)
+_LOW_RUBRIC_MD = f"""
+**🟢 抄底評分 · 五維計分標準**（滿分 {sum(WEIGHTS_LOW.values())}，分數越高越低估；命中較低門檻者取該檔分數）
 
 | 維度（滿分） | 子項 | 計分門檻 |
 |---|---|---|
-| ① 長週期深跌 **25**（最強維度）| Mayer 倍數 (10) | <0.8→10｜<1.0→6｜<1.2→3｜≥1.2→0 |
-| | 200週均線比 (9) | <1.0→9｜<1.3→6｜<2.0→3｜≥2.0→0 |
-| | 冪律比 (6) | <2.0→6｜<5.0→3｜≥5.0→0 |
-| ② 合約超冷 **20**〔負費率已校·OI未擬合〕 | 負費率年化 (10) | ≤−20%→10｜≤−10%→8｜≤−5%→6｜≤−2%→3｜<0→1｜≥0→0 |
-| | OI 1h 清洗 (10) | ≤−8%→10｜≤−5%→7｜≤−3%→4｜其餘→0 |
-| ③ 技術回穩 **20** | 底背離 (14) | RSI+MACD 雙底背離→14｜單指標背離→6~10｜無→0 |
-| | RSI_14 超賣 (6) | ≤20→6｜≤25→4｜≤30→2｜其餘→0 |
-| ④ 情緒恐慌 **15** | F&G 恐懼 (10) | ≤10→10｜≤20→8｜≤25→5｜≤30→3｜其餘→0 |
+| ① 長週期深跌 **{WEIGHTS_LOW['cycle']}**（最強維度）| Mayer 倍數 (13) | <0.8→13｜<1.0→8｜<1.2→4｜≥1.2→0 |
+| | 200週均線比 (12) | <1.0→12｜<1.3→8｜<2.0→4｜≥2.0→0 |
+| ② 合約超冷 **{WEIGHTS_LOW['derivatives']}**〔負費率已校·OI未擬合〕 | 負費率年化 (10) | ≤−20%→10｜≤−10%→8｜≤−5%→6｜≤−2%→3｜<0→1｜≥0→0 |
+| | OI 1h 清洗 (10) | ≤−8%→10｜≤−5%→7｜≤−3%→4｜其餘→0。本頁與 LINE 沒有這項資料，一律 0 分，只有 BTC_WATCH 有 |
+| ③ 技術回穩 **{WEIGHTS_LOW['technical']}** | 底背離 (14) | RSI+MACD 雙底背離→14｜單指標背離→6~10｜無→0 |
+| | RSI_14 超賣 (6)※ | ≤20→6｜≤25→4｜≤30→2｜其餘→0 |
+| ④ 情緒恐慌 **{WEIGHTS_LOW['sentiment']}** | F&G 恐懼 (10)※ | ≤10→10｜≤20→8｜≤25→5｜≤30→3｜其餘→0 |
 | | BTC.D 上升 (5) | 上升 / ≥1.0pp→5｜≥0.5pp→3｜其餘→0 |
-| ⑤ 鏈上吸籌 **10**〔SOPR已驗·ETF灰燈〕 | ETF 連續流入 (6) | ≥7日→6｜≥5日→4｜≥3日→2｜其餘→0 |
-| | SOPR 割肉 (4) | ≤0.92→4｜≤0.95→3｜≤0.98→2｜其餘→0 |
+| ⑤ 鏈上吸籌 **{WEIGHTS_LOW['onchain']}**〔SOPR已驗·ETF灰燈〕 | ETF 連續流入 (6) | ≥7日→6｜≥5日→4｜≥3日→2｜其餘→0 |
+| | SOPR 割肉 (4)※ | ≤0.92→4｜≤0.95→3｜≤0.98→2｜其餘→0 |
+| | MVRV-Z 深度低估 (6) | ≤0→6｜≤1→4｜≤2→2｜其餘→0 |
+
+※ 另算「在近 {PCT_WINDOW_DAYS} 日裡排第幾低」，和表列門檻取較高分：{_LOW_PCT_TEXT}（取整數，剛好 .5 時取偶數；歷史不足 {PCT_MIN_OBS} 筆時只看表列門檻）。
 
 等級（2026-08-25 重校、2026-08-26 新增最低級；門檻正本＝`core.relative_low` 的具名常數）：
-≥56 強力抄底｜≥54 明確低估（觸發 LINE 抄底訊號）｜≥45 偏冷觀察｜≥26 中性｜6~25 無底部訊號〔未驗證〕｜**≤5 ⛔ 實證否決區**
+≥{LOW_LEVEL_STRONG} 強力抄底｜≥{LOW_LEVEL_VALUE} 明確低估｜≥{LOW_LEVEL_COOL} 偏冷觀察｜≥{LOW_LEVEL_NEUTRAL} 中性｜{LOW_VETO_VALIDATED + 1}~{LOW_LEVEL_NEUTRAL - 1} 無底部訊號〔未驗證〕｜**≤{LOW_VETO_VALIDATED} ⛔ 實證否決區**
 
 〔未擬合〕＝權重採專家設定、歷史樣本不足「待累積後可回測」（如 OI 自建快照）；〔灰燈〕＝資料源在純幣安環境可能缺漏。
 〔SOPR已驗〕＝SOPR 子項 2026-06 敏感度驗證通過（方向正確、加入無害；ETF 子項 2024+ 資料薄沿用專家權重）。
@@ -524,7 +538,8 @@ def _render_swing_radar(btc, curr, funding_rate, fng_val, realtime_data):
     st.markdown('---')
     st.subheader('📍 波段雷達 (Swing Radar)')
     st.caption('短中期擇時的**雙向量表**：逃頂（過熱該止盈）＋ 抄底（低估可進場）。兩側天生非對稱——'
-               '逃頂靠「合約過熱」、抄底靠「長週期深跌」。≥60 觸發對應 LINE 警報；為風險/估值量表，非精準擇時工具。')
+               '逃頂靠「合約過熱」、抄底靠「長週期深跌」。'
+               f'LINE 端逃頂分數 ≥{ESCAPE_ALERT_THRESHOLD} 觸發警報；為風險/估值量表，非精準擇時工具。')
     td = _render_trend_banner(btc, curr)
     st.markdown('')
     # 逃頂/抄底改分頁呈現（降低首屏滾動負擔）；兩側仍各自完整計算，三軸合成在分頁外恆顯
@@ -814,11 +829,12 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
                 else '🟢 情緒中性' if funding_rate >= 0 else '❄️ 空頭主導')
     ahr_text, ahr_state = _ahr999_card(ahr_val)
     mvrv_state = '🔥 過熱頂部' if mvrv_z > 3.0 else '🟢 價值低估' if mvrv_z < 0 else '中性區域'
-    _tvl_source = getattr(realtime_data, 'tvl_source', None) or 'DeFiLlama'
     _fr_source = getattr(realtime_data, 'funding_rate_source', None) or '即時 API 連線失敗'
     l2_cols = st.columns(5)
-    _tvl_display = f'${tvl_val / 1e9:.2f}B' if tvl_val > 1e9 else f'${tvl_val:.2f}B'
-    _tvl_delta = '↑ 持續增長' if tvl_val > 0 else '↓ 資金流出'
+    # 抓不到時 ov.tvl 是模擬值，不可當真資料顯示（與 app.py 速覽同口徑）
+    _tvl_display, _tvl_delta, _tvl_source = (
+        (f'${tvl_val:.2f}B', '當下數值，未和前期比較', ov.tvl_source) if ov.tvl_is_real
+        else ('—', '⚠️ 資料暫缺', '即時 API 連線失敗'))
     _etf_delta = '↑ 機構買盤' if etf_flow > 0 else '↓ 機構拋壓'
     l2_data = [
         ('AHR999 囤幣指標', ahr_text, ahr_state, '本地計算 (Price/SMA200 × Price/PowerLaw)'),
