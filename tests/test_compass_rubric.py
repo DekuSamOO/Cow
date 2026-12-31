@@ -3,7 +3,10 @@
 表格的子項門檻是手寫文字，曾停在 2026-08 重校前的配分。這裡把每一格「門檻→分數」
 解析出來、把門檻值餵進真正的計分函式，兩邊不同就轉紅。
 """
+import os
 import re
+import subprocess
+import sys
 
 import pandas as pd
 import pytest
@@ -153,3 +156,21 @@ def test_line_cards_state_the_real_alert_threshold():
     src = open(b.__file__, encoding="utf-8").read()
     assert b.ESCAPE_ALERT_THRESHOLD == thr and "≥60 觸發" not in src
     assert src.count("≥{ESCAPE_ALERT_THRESHOLD} 觸發") == 2
+
+
+def test_line_card_colors_match_level_light():
+    """卡片顏色要和等級名稱前的燈號同色，0～100 每一分都對。"""
+    from service.notification import builders as b
+    light = {"🔴": "#C0392B", "⛔": "#C0392B", "🟠": "#E67E22", "🟡": "#F39C12", "⚪": "#888888", "🟢": "#27AE60"}
+    for n in range(101):
+        assert b._escape_color(n) == light[rh.escape_top_meta(n)[0][0]], ("逃頂", n)
+        assert b._low_color(n) == light[rl.relative_low_meta(n)[0][0]], ("抄底", n)
+
+
+def test_defense_push_does_not_need_pandas_ta():
+    """防守推播（price_alert）會匯入 builders；顏色門檻不可讓它多依賴一個套件。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = "import sys; sys.modules['pandas_ta'] = None; import service.notification as n; assert n.build_flex_message"
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, timeout=60,
+                       env=dict(os.environ, PYTHONPATH=root, PYTHONUTF8="1", DRY_RUN="1"))
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")[-300:]

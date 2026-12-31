@@ -122,10 +122,13 @@ def _build_floor_support_box(s):
     }
 
 def _escape_color(score: int) -> str:
-    if score >= 75: return "#C0392B"
-    if score >= 60: return "#E67E22"
-    if score >= 45: return "#F39C12"
-    if score >= 25: return "#888888"
+    """逃頂分數色，級距同 core escape_top_meta（曾停在重校前的 75/60，51 分「強烈逃頂」只顯示黃色）。"""
+    # 函式內載入：price_alert 的防守推播也匯入本檔，不可因此依賴 pandas_ta
+    from core.relative_high import TOP_LEVEL_HOT, TOP_LEVEL_NEUTRAL, TOP_LEVEL_SEVERE, TOP_LEVEL_WARM
+    if score >= TOP_LEVEL_SEVERE: return "#C0392B"
+    if score >= TOP_LEVEL_HOT: return "#E67E22"
+    if score >= TOP_LEVEL_WARM: return "#F39C12"
+    if score >= TOP_LEVEL_NEUTRAL: return "#888888"
     return "#27AE60"
 
 
@@ -181,10 +184,11 @@ def _build_escape_box(s):
 
 
 def _low_color(score: int) -> str:
-    """抄底分數色（高分=低估=綠；低分=無底部訊號=紅）。"""
-    if score >= 60: return "#27AE60"
-    if score >= 45: return "#F39C12"
-    if score >= 25: return "#888888"
+    """抄底分數色（高分=低估=綠；低分=無底部訊號=紅），級距同 core relative_low_meta。"""
+    from core.relative_low import LOW_LEVEL_COOL, LOW_LEVEL_NEUTRAL, LOW_LEVEL_VALUE
+    if score >= LOW_LEVEL_VALUE: return "#27AE60"
+    if score >= LOW_LEVEL_COOL: return "#F39C12"
+    if score >= LOW_LEVEL_NEUTRAL: return "#888888"
     return "#C0392B"
 
 
