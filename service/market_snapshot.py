@@ -189,10 +189,11 @@ def get_snapshot_history() -> dict:
 
 def get_snapshot_staleness_days():
     """
-    最近一筆快照距今天數（0=今天有快照）；無資料回 None。
+    最近一筆**有 OI 值**的快照距今天數（0=今天有）；無資料回 None。
     供每日推播健康檢查：本機 OI 快照排程靜默失敗時，讓使用者從 LINE 卡片看到警告。
+    當天有快照但 OI 沒抓到不算有更新，否則 OI 分位停在舊樣本也不會提醒。
     """
-    hist = get_snapshot_history()
+    hist = {d: s for d, s in get_snapshot_history().items() if s.get("oi_btc") is not None}
     if not hist:
         return None
     try:

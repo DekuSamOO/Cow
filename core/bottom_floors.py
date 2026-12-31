@@ -271,6 +271,7 @@ def compute_all_bottom_estimates(
         "prereg_fuse2":    fuse2,
         "current_price":   current_price,
         "asof":            oc.get("asof"),
+        "onchain_dates":   oc.get("dates") or {},   # {指標: 最後日期}
         "season_bottom":   season,
         "estimates":       estimates,
         "final_low":       final_low,

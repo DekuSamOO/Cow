@@ -1,4 +1,4 @@
-# Cow — 比特幣投資戰情室 v3.96
+# Cow — 比特幣投資戰情室 v3.97
 
 > **單檔 HTML 圖表版**：在 PC 直接雙擊 `docs/cow-charts.html` 用瀏覽器開啟即可查詢（預設 2408，需連網抓公開 API；簡化版評分，抓不到的圖留空標原因）。支援台股、加密幣對、美股（美股靠公開 CORS 代理，公司網路實測抓不到）；與 Python 版的分數差異見〈版本紀錄〉v3.77。
 
@@ -39,7 +39,7 @@ docs/
   tw-us-data-sources.md   台股/美股資料源細節正本（2026-08-05 自 CLAUDE.md 搬出）：TWSE/TPEx 端點與欄序、Accept-Encoding 勿帶 br、MI_MARGN 前日+今日餘額、TDCC GET→POST CSRF 爬法與持股分級、上櫃 TPEx fallback 三日檔、股本 API 兩坑
 
 collector/
-  btc_price_collector.py  本地端 15m K 線收集器（Binance + Kraken 雙源，年度 SQLite 分割，支援 --push；每日市場快照末順手強制刷新 db/etf_flow.json 與 db/funding_rate_recent.csv，git_push 一併提交）
+  btc_price_collector.py  本地端 15m K 線收集器（Binance + Kraken 雙源，年度 SQLite 分割，支援 --push；每日市場快照末順手強制刷新 db/etf_flow.json 與 db/funding_rate_recent.csv，git_push 一併提交；任一年份抓取失敗或推送失敗時結束碼 1）
 
 db/                 年度分割 SQLite 資料庫（本地收集後 push 至雲端，Streamlit 直接讀 repo 內 db）
   btcusdt_15m_2017.db   （Binance 上市年起；2013-2016 無法回補，見 collector [C-19]）
@@ -99,7 +99,7 @@ service/
   overview.py         今日大盤速覽指標降級解析（主流程與 fragment 共用 helper，含 funding/tvl is_real 旗標；資金費率抓不到時為 None，不用模擬值）
   news.py             加密新聞多來源聚合去重（CryptoCompare/Cointelegraph/CoinDesk/Decrypt + CoinGecko 24h 熱搜）；_is_btc_crypto 嚴格過濾，只留比特幣/加密大盤、剔除山寨幣個別新聞
   news_i18n.py        Gemini 批次中文化（標題＋小結＋情緒）+ db/news_i18n.json 持久化快取（翻過不重翻）
-  bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取（各指標分開記時間），純資料層
+  bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取（各指標分開記時間），純資料層；回傳各指標最後日期（Realized／MVRV-Z／SOPR 免費版固定晚 7 天），超過 9 天列為過舊
   market_snapshot.py  每日市場快照（OI U本位+幣本位加總、BTC.D、資金費率、價格落地 db/market_snapshot.json）；自建合約/情緒歷史供逃頂雷達算 OI 分位/BTC.D 趨勢，純資料層
   etf_flow.py         美國現貨 BTC ETF 每日淨流量真實值（Farside read_html 解析）；抓得到更新 db/etf_flow.json，最新交易日沒出齊（有基金還是「-」）先不採用；403 時回退快取（雲端讀 repo 內 db pattern），供逃頂「鏈上派發」維度；summary 含 stale_days（最新一筆距今天數，>5 天 Flex 顯示資料過舊警示）
   ohlc_universal.py   通用 OHLC 資料層（watcher.py 與 scripts/universal_watch_poc.py 共用單一來源）：classify_symbol 自動判市場（純數字4-6碼／`.TW`／`.TWO`→台股／海外交易所後綴〔`.L`／`.HK`／`.T` 等，白名單 `_INTL_SUFFIXES`〕→海外股 `intl_stock`、代號原樣送 Yahoo／含USDT/USD→幣安幣對〔幣別須非空：單獨 `USD` 為美股、單獨 `USDT`／`-USD` 拋 ValueError，v3.75〕／其餘→美股〔class share `BRK.B`→`BRK-B`〕，BTC 各寫法標 is_btc=True）；fetch_ohlc 直連 Yahoo v8 chart JSON（不用 yfinance 套件，避公司 IP 429 + crumb/SSL），同端點吃幣對/美股/台股日線。台股 `.TW`（上市）查無資料自動改試 `.TWO`（上櫃 Yahoo 後綴）—— classify 無法離線預知上市/上櫃，故於 fetch 層解析；成功即 break（上市股不浪費第二次請求），全候選失敗才 `RuntimeError(... from last_err)` 保留原始錯誤（多候選時暫時性錯誤優先於 404 保留，免得「上市逾時＋上櫃 404」被判代號無效，v3.75）。`fetch_live_quote` 除 price/ts/prev_close 外新增回傳 `volume`（meta.regularMarketVolume，同一次請求內、零額外網路成本，供 watcher 即時成交量/週轉率顯示）。`fetch_quote_meta(yahoo_symbol)` 回**整份 meta**（名稱/交易所/幣別等 `fetch_live_quote` 四個鍵之外的欄位），供 `scripts/stock_profile.py` 取基本資料——原本該檔自己複製一份請求迴圈並跨模組 import 私名 `_session`/`_tw_candidates`/`_YF_CHART`（與稽核 W-7 同一個錯），候選清單/UA/`_RESOLVED` 語意的正本只能有一份；本函式刻意**不寫 `_RESOLVED`**（成功條件只是「拿得到 meta」，比其餘兩支寬鬆，用它釘選候選會讓後續請求先試一個只有殼的 symbol）。**效率（2026-07-04 稽核批2）**：`_RESOLVED` resolved symbol 快取——上櫃股解析成功一次後直打 `.TWO`，不再每 60s 刷新都先吃一發注定 404 的 `.TW`（暫時性失敗不清快取）；`_session` 改模組級 lazy 單例（連線重用，60s 輪詢不重做 TCP+TLS 握手，公司 SSL 攔截環境握手更貴）。`is_daily_bar_forming(last_bar_date, is_tw, now=, is_crypto=)` 判斷最後一根是否為「今日進行式」（供 watcher 日線顯示與量能口徑共用）：股票需「交易時段中 ＆ 最後一根＝今天」；`is_crypto=True` 走 **UTC 日界且不看時段**（幣對 24/7 無收盤，套美股時段會讓每天 17.5 小時把仍在累積的今日棒當成已結算）。`trading_session(meta)` 從 Yahoo meta 的 `exchangeTimezoneName`＋`currentTradingPeriod.regular` 轉出交易所當地時段（LSE 08:00–16:30），`is_daily_bar_forming`／`live_quote_freshness` 帶 `session=` 時改用它判盤中，不給則行為不變
@@ -207,6 +207,7 @@ tests/
   test_etf_flow.py            service/etf_flow._summarize：佔位 0.0 不打斷連續流出/流入 streak；最新日沒出齊不採用
   test_macro_flags.py         build_macro_flags：FRED 缺值不給分並標示缺項；事件臨近只提示、抄底側不計總經
   test_redteam22_g1.py～g5.py  2026-12-24 紅隊其餘 22 條（回測與校準腳本：切分、隔離、遮罩、公布延遲、次日開盤成交）
+  test_yoryoku_20261231_g2.py  2026-12-31 抓蟲 G2（鏈上指標日期、OI 空快照、K 線抓取失敗結束碼）
   test_yoryoku_20261230_fixes.py  2026-12-24 紅隊修正（OI 單邊、短窗資費、長假籌碼、市場軸防抖等）
   test_macro_events.py        service/macro_events.get_next_macro_event 單元測試
   test_momentum.py            core/momentum.time_series_momentum 單元測試
@@ -525,6 +526,16 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 ---
 
 ## 版本紀錄
+
+### v3.97 (2026-12-31)
+
+抓蟲 3 條（中 1、低 2）。權重、門檻與計分沒動。
+
+- **fix(onchain)**: 總經羅盤頁列出每個鏈上指標各自的日期。Realized Price、MVRV-Z、SOPR 免費版固定晚 7 天，原本畫面標的是最新那個指標的日期，看起來像當天的值。超過 9 天才在 LINE 卡片與 BTC_WATCH 表頭提醒
+- **還沒決定**：逃頂／抄底分仍用晚 7 天的 SOPR 與 MVRV-Z，要不要排除另外處理
+- **fix(snapshot)**: 「OI 快照幾天沒更新」只看有 OI 值的日期，當天沒抓到不再算有更新
+- **fix(collector)**: K 線抓取失敗時結束碼改為 1；其餘年份與快照照樣存檔、推送
+- **test**: 新增 `tests/test_yoryoku_20261231_g2.py`
 
 ### v3.96 (2026-12-31)
 
@@ -2145,4 +2156,4 @@ watcher 面板誠實化：移除已回測無效的 Hash Ribbons 參考訊號、�
 
 ---
 
-**最後更新：2026-12-31（v3.96；本次只改版本紀錄，其餘段落未通盤審視）**
+**最後更新：2026-12-31（v3.97；本次更新受影響的模組說明，其餘段落未通盤審視）**

@@ -25,6 +25,8 @@ dashboard（tab D2.5）**共用同一函式**，杜絕兩邊算法漂移。
 
 - **bitcoin-data.com 429 burst 限流**：連續 ~6 次即冷卻數分鐘。端點間隔 4s ＋ 遇 429 長退避
   ＋ **12h 持久化快取**。**勿密集探測。**
+- **免費版的 Realized Price／MVRV-Z／SOPR 固定晚 7 天**（端點回 `"delayed": true`，2026-12-31 實查），
+  不是抓取壞掉；`bottom_metrics._STALE_DAYS=9` 是配合這個設的，別調到 7 以下。
 - on-chain 指標**僅約 4 年歷史**，只能驗證 2022 輪；2015/2018 靠礦工成本回測。
 - `compute_all_bottom_estimates(now=...)` 須傳 **naive datetime**（tz-aware 會與 naive
   `HALVING_DATES` 比較拋錯）。

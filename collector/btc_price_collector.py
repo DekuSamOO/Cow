@@ -258,11 +258,11 @@ def _kraken_klines(start_ms: int, end_ms: int) -> list:
 # 年度收集主邏輯
 # ══════════════════════════════════════════════════════════════════════════════
 
-def collect_year(year: int) -> int:
+def collect_year(year: int):
     """
     收集指定年份的所有 15m K 線並存入 db/btcusdt_15m_{year}.db。
     支援增量更新（只抓上次存檔後的新資料）。
-    回傳本次新增筆數。
+    回傳本次新增筆數；抓取失敗回 None。
     """
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
@@ -315,7 +315,7 @@ def collect_year(year: int) -> int:
 
     except Exception as exc:
         print(f"  ✗ 抓取失敗：{exc}")
-        return 0
+        return None      # 與「已是最新」的 0 分開，main 據此回非 0 結束碼
 
     if not rows:
         print(f"  ⚠ 無新數據")
@@ -519,10 +519,13 @@ def main():
     print("=" * 55)
 
     total_new = 0
+    failed_years = []
     for year in years:
         print(f"\n【{year} 年】")
         added = collect_year(year)
-        total_new += added
+        if added is None:
+            failed_years.append(year)
+        total_new += added or 0
 
     print("\n" + "=" * 55)
     print(f"  完成！本次新增 {total_new:,} 筆 15m K 線")
@@ -532,12 +535,18 @@ def main():
     print("\n【市場快照】OI / 資金費率 / BTC.D")
     snapshot_market_state()
 
+    # 某一年抓取失敗仍照樣存快照、推送其餘資料，最後才回報失敗
+    push_ok = True
     if args.push:
-        if not git_push():
-            sys.exit(1)
+        push_ok = git_push()
     else:
         print("\n提示：加上 --push 參數可自動提交並推送至雲端")
         print("      或手動執行：git add db/ && git commit -m 'data: update klines' && git push")
+
+    if failed_years:
+        print(f"\n✗ K 線抓取失敗的年份：{'、'.join(map(str, failed_years))}")
+    if failed_years or not push_ok:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

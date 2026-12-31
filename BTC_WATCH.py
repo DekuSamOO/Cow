@@ -366,6 +366,7 @@ class BitcoinMonitor:
             from service.bottom_metrics import get_latest_bottom_metrics
             _bm = get_latest_bottom_metrics()                      # bitcoin-data，12h json 持久化快取
             ext["sopr"] = _bm.get("sopr")
+            ext["onchain_stale"] = _bm.get("stale")                # {指標: 最後日期}，過舊的才有
             ext["mvrv_z"] = _bm.get("mvrv_zscore")                 # 已驗證計入 onchain 子分（AUC 0.732）
         except Exception as e:
             print(f"SOPR/MVRV-Z 取得失敗：{e}")
@@ -485,6 +486,9 @@ class BitcoinMonitor:
             stale_sec = 2 * self.DAILY_REFRESH_SEC   # 漏刷一次（逾兩個刷新週期）才警示
             stamp = datetime.datetime.fromtimestamp(self._daily_ts).strftime("%H:%M:%S")
             warn = f"  ⚠ 已逾{stale_sec // 3600}h未更新" if time.time() - self._daily_ts > stale_sec else ""
+            chain_stale = (self._ext_cache or {}).get("onchain_stale")
+            if chain_stale:      # 表頭寬度有限，只印最舊的日期；逐項名稱看總經頁或 LINE 卡片
+                warn += f"  ⚠ 鏈上停在{min(chain_stale.values())[5:]}"
             data_age = f"{stamp} 刷新{warn}"
         else:
             data_age = "尚未刷新"

@@ -15,6 +15,8 @@ import json
 import os
 import time
 import logging
+from datetime import datetime, timezone
+
 import urllib3
 import pandas as pd
 
@@ -130,23 +132,50 @@ def fetch_bottom_metrics(force: bool = False) -> dict:
     return result
 
 
+# 免費版的 Realized Price／MVRV-Z／SOPR 固定晚 7 天：端點自己回 "delayed": true、
+# "Real-time data (last 7 days) requires an active subscription"（2026-12-31 實查）。
+# 所以超過 9 天才算異常要提醒；平常只在總經頁列出各指標的日期
+_STALE_DAYS = 9
+_LABELS = {"realized_price": "Realized Price", "balanced_price": "Balanced Price", "cvdd": "CVDD",
+           "mvrv_zscore": "MVRV-Z", "sopr": "SOPR"}
+
+
+def format_metric_dates(dates: dict) -> str:
+    """{指標: 最後日期} → 「MVRV-Z、SOPR 到 2026-12-24」；同一天的併在一起，空的回空字串。"""
+    by_date = {}
+    for key, d in (dates or {}).items():
+        by_date.setdefault(d, []).append(_LABELS.get(key, key))
+    return "；".join(f"{'、'.join(names)} 到 {d}" for d, names in sorted(by_date.items()))
+
+
 def get_latest_bottom_metrics(force: bool = False) -> dict:
     """
     回傳各指標最新一筆值（float）：
-      {realized_price, balanced_price, cvdd, mvrv_zscore, asof}
-    缺漏的指標為 None。
+      {realized_price, balanced_price, cvdd, mvrv_zscore, sopr, asof, dates, stale}
+    缺漏的指標為 None。asof＝各指標最後日期中最新的那個，**不代表每個指標都到這天**；
+    dates＝{指標: 最後日期}；stale＝其中過舊的（值照樣回傳，計分沒有排除，由畫面標明）。
     """
     raw = fetch_bottom_metrics(force=force)
     out = {k: None for k in _ENDPOINTS}
     asof = None
+    dates, stale = {}, {}
+    today = datetime.now(timezone.utc).date()
     for key, series in raw.items():
         if not series:
             continue
         last_d = max(series.keys())
         out[key] = series[last_d]
+        dates[key] = last_d
         if asof is None or last_d > asof:
             asof = last_d
+        try:
+            if (today - datetime.strptime(last_d[:10], "%Y-%m-%d").date()).days > _STALE_DAYS:
+                stale[key] = last_d
+        except ValueError:
+            logger.warning(f"[bottom_metrics] {key} 日期格式不明：{last_d}")
     out["asof"] = asof
+    out["dates"] = dates
+    out["stale"] = stale
     return out
 
 

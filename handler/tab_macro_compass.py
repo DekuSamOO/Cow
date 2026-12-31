@@ -44,7 +44,7 @@ from core.relative_high import (compute_relative_high, compute_cycle_top_estimat
 from core.relative_low import (compute_relative_low, LOW_LEVEL_STRONG, LOW_LEVEL_VALUE,
                                LOW_LEVEL_COOL, LOW_LEVEL_NEUTRAL, LOW_VETO_VALIDATED)
 from core.trend_direction import compute_trend_direction
-from service.bottom_metrics import get_latest_bottom_metrics, fetch_hashrate_history_ths
+from service.bottom_metrics import get_latest_bottom_metrics, fetch_hashrate_history_ths, format_metric_dates
 from service.etf_flow import get_etf_flow_summary
 from service.macro_events import build_macro_flags
 from service.market_snapshot import get_oi_stats, get_btcd_trend
@@ -1184,7 +1184,8 @@ def render(btc, chart_df, tvl_hist, stable_hist, fund_hist, curr, dxy, ov, proxi
                     final_low = max(四季論趨勢底, 礦工電費硬地板)——歷史三輪熊底從未跌破純電費。</div>""",
                     unsafe_allow_html=True)
                 if be.get('asof'):
-                    st.caption(f"鏈上資料 as of {be['asof']}（bitcoin-data.com）")
+                    st.caption(f"鏈上資料（bitcoin-data.com）：{format_metric_dates(be.get('onchain_dates')) or be['asof']}。"
+                               "免費版的 Realized Price、MVRV-Z、SOPR 固定晚 7 天，上表與逃頂／抄底分用的就是那天的值")
         else:
             st.caption('底部綜合評估暫不可用')
 

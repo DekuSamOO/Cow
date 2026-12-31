@@ -403,7 +403,7 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
     from core.relative_low import compute_relative_low
     from core.trend_direction import compute_trend_direction
     from core.action_ensemble import compute_composite_action, CRYPTO_ACTION_NOTES
-    from service.bottom_metrics import get_latest_bottom_metrics
+    from service.bottom_metrics import format_metric_dates, get_latest_bottom_metrics
     from service.market_snapshot import get_btcd_trend, get_snapshot_staleness_days
     from service.etf_flow import get_etf_flow_summary
     from service.macro_events import build_macro_flags
@@ -419,8 +419,10 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
         pass
 
     sopr = btcd = etf = macro = mvrv_z = None
+    onchain_stale = ""
     try:
         _bm = get_latest_bottom_metrics()
+        onchain_stale = format_metric_dates(_bm.get("stale"))
         sopr = _bm.get("sopr")
         mvrv_z = _bm.get("mvrv_zscore")   # 2026-07 已驗證計入 onchain 子分，見 core/relative_high.py
     except Exception: pass
@@ -501,6 +503,8 @@ def _compute_radars(btc_df, curr, latest_funding, price) -> dict:
         "snapshot_stale_days": snapshot_stale,
         # ETF 快取最新一筆距今天數（>5 天時卡片提示資料過舊，週末 1-3 天屬正常）
         "etf_stale_days": (etf or {}).get("stale_days"),
+        # 鏈上指標（SOPR／MVRV-Z 等）過舊時的說明文字；沒有過舊＝空字串
+        "onchain_stale_text": onchain_stale,
     }
 
 
