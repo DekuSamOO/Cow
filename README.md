@@ -15,11 +15,11 @@
 
 | Tab | 名稱 | 核心功能 |
 |-----|------|----------|
-| 1 | 🧭 長週期羅盤 | -100~+100 牛熊複合評分 + 油表 Gauge、AHR999/MVRV/Pi Cycle 等 8 大指標底部探測（含**指標明細分解 expander**）、三層分析框架（散戶/機構/宏觀）、市場相位判斷、M2/CPI/日圓/量子威脅、**四季理論目標價預測** |
-| 2 | 🌊 波段狙擊 | Antigravity v4.1 進出場信號（EMA20+SMA200+RSI+MACD+ADX 五合一過濾）、**2x3 條件監控儀表板**、動態策略建議、自訂防守線（SMA50/EMA20/SMA200）、OI 未平倉量、倉位計算機（固定比例風險） |
+| 1 | 🧭 長週期羅盤 | -100~+100 牛熊複合評分 + 油表 Gauge、AHR999/MVRV/Pi Cycle 等 8 大指標底部探測（含**指標明細分解 expander**）、三層分析框架（散戶/機構/宏觀）、市場相位判斷、M2/CPI/日圓、**四季理論目標價預測** |
+| 2 | 🌊 波段狙擊 | Antigravity v4.1 進出場信號（EMA20+SMA200+RSI+MACD+ADX 五合一過濾）、**2x3 條件監控儀表板**、動態策略建議、自訂防守線（SMA50/EMA20/SMA200）、倉位計算機（固定比例風險） |
 | 3 | 💰 雙幣理財 | Black-Scholes APY 試算、行權價梯形視覺化、動態無風險利率 |
 | 4 | ⏳ 時光機回測 | 自訂區間波段 PnL（可調參數滑桿 + 🔬 最佳參數搜尋，並行加速）、雙幣滾倉回測、牛市雷達準確度驗證（含 MA50 視覺化）、**📈 多週期回測（日線宏觀過濾 + 15m 精確進場，防先視偏誤）**、**🚀 Walk-Forward 無先視回測（逐日推進，可選簡化或六層進階出場機制）** |
-| 📰 | 加密新聞輿情 | Dashboard 速覽下方：CryptoCompare/Cointelegraph/CoinDesk/Decrypt 多來源聚合去重、**Gemini 中文化標題＋小結**、AI 情緒燈號、分類 filter、CoinGecko 24h 熱搜 |
+| 📰 | 加密新聞輿情 | Dashboard 速覽下方：Cointelegraph/CoinDesk/Decrypt 多來源聚合去重、**Gemini 中文化標題＋小結**、AI 情緒燈號、分類 filter、CoinGecko 24h 熱搜 |
 | 🤖 | 決策速報推播 | 透過 GitHub Actions（cron-job.org 準時觸發）一天 3 次 (台灣 **09:30 / 13:30 / 18:30**) 自動抓取大盤與指標數據，發送高質感 Flex Message 決策面板至 LINE（含**新聞輿情區塊**）|
 
 ---
@@ -29,7 +29,7 @@
 ```text
 app.py              入口點（組合各層，不含業務邏輯；今日大盤速覽 6 大 Metric 以 @st.fragment(run_every=60) 每 60 秒自動更新）
 config.py           集中設定（均線週期、交易成本、倉位風控參數、WALK_FORWARD_EXIT_MODES、警報門檻/分級/遲滯常數、低檔加碼哨兵閘門 `LEVERAGE_AHR999_MAX`/`LEVERAGE_MIN_DAYS_FROM_ATH`/`LEVERAGE_BATCH_DAYS`/`LEVERAGE_BATCH_COUNT`、底部模型演算法參數：可靠度權重/礦工電價/效率 anchors 等單一可調來源）
-BTC_WATCH.py        BTC 雙向監控終端儀表板**正本**（2026-06-10 起由 Crypto repo 移入本 repo 維護）：純幣安 fapi/dapi + path import core 的逃頂五維/抄底六維/趨勢方向四維評分，60 秒刷新。頂部「操作訊號（三軸融合）」banner 由 core/action_ensemble.compute_composite_action 算出（傳 cycle 子分；三軸皆有才顯示，含建議倉位）。`BitcoinMonitor` 已參數化（symbol/coin_symbol/is_btc/top_cap/low_cap/title/oi_unit/nav，全部預設 BTC 向後相容）：非 BTC 時停用 ETF/SOPR/BTC.D/四季論/礦工/冪律等 BTC 專屬維度、地板改 Mayer 估值底；nav=True（由 watcher 進入）時 interruptible_wait 偵測鍵盤 b 回上層／q 結束／e 執行標記（e 的日誌行為僅 UniversalMonitor 有，本檔 run 忽略；單獨執行 nav=False 純 sleep，行為不變）。右側全高 **K 線側欄**（近 30 日日線，取自既有 _daily_cache 零額外請求；ANSI 綠漲紅跌、實體█/影線│，色碼不進 _dw 版寬計算；終端機過窄或資料不足時自動退回單欄畫面，非 BTC 幣對亦適用）。**低檔加碼／熊市結束哨兵兩行摘要**（2026-08-25）：`_compute_sentinels` 隨日線每小時算一次（judgment 全部委由 `core/leverage_window`，此處不重寫任何門檻），`_sentinel_rows` 只做排版並塞進「即時行情」區右側的閒置橫向空間——刻意不另開面板：兩欄面板已把版寬撐到 `2*_MIN_COL_W+2`，而該區各行僅約 50-58 寬，放這裡不撐寬版面也不增加垂直高度（`tests/test_leverage_window.py::test_compact_rows_shape_and_width` 守住寬度上限）。僅 BTC 有意義（AHR999／冪律為 BTC 校準），其他幣對留空不佔版面
+BTC_WATCH.py        BTC 雙向監控終端儀表板**正本**（2026-06-10 起由 Crypto repo 移入本 repo 維護）：純幣安 fapi/dapi + path import core 的逃頂五維/抄底五維/趨勢方向四維評分，60 秒刷新。頂部「操作訊號（三軸融合）」banner 由 core/action_ensemble.compute_composite_action 算出（傳 cycle 子分；三軸皆有才顯示，含建議倉位）。`BitcoinMonitor` 已參數化（symbol/coin_symbol/is_btc/top_cap/low_cap/title/oi_unit/nav，全部預設 BTC 向後相容）：非 BTC 時停用 ETF/SOPR/BTC.D/四季論/礦工/冪律等 BTC 專屬維度、地板改 Mayer 估值底；nav=True（由 watcher 進入）時 interruptible_wait 偵測鍵盤 b 回上層／q 結束／e 執行標記（e 的日誌行為僅 UniversalMonitor 有，本檔 run 忽略；單獨執行 nav=False 純 sleep，行為不變）。右側全高 **K 線側欄**（近 30 日日線，取自既有 _daily_cache 零額外請求；ANSI 綠漲紅跌、實體█/影線│，色碼不進 _dw 版寬計算；終端機過窄或資料不足時自動退回單欄畫面，非 BTC 幣對亦適用）。**低檔加碼／熊市結束哨兵兩行摘要**（2026-08-25）：`_compute_sentinels` 隨日線每小時算一次（judgment 全部委由 `core/leverage_window`，此處不重寫任何門檻），`_sentinel_rows` 只做排版並塞進「即時行情」區右側的閒置橫向空間——刻意不另開面板：兩欄面板已把版寬撐到 `2*_MIN_COL_W+2`，而該區各行僅約 50-58 寬，放這裡不撐寬版面也不增加垂直高度（`tests/test_leverage_window.py::test_compact_rows_shape_and_width` 守住寬度上限）。僅 BTC 有意義（AHR999／冪律為 BTC 校準），其他幣對留空不佔版面
 watcher.py          通用標的監控入口：`python watcher.py` 輸入代號 → classify_symbol 自動判市場路由 —— BTC→完整 BitcoinMonitor；其他幣對→參數化 BitcoinMonitor(is_btc=False, top_cap=65/low_cap=75) 跑逃頂/抄底；台股→UniversalMonitor 台股分支（趨勢方向±100＋台股逃頂**七維面板**〔v0.5，2026-07-02 全市場 swing 回測拍板：核心六維＋量價背離疊加；抄底四維 2026-12-25 撤下〕＋操作訊號 banner（趨勢×逃頂），籌碼/估值隨日線每小時隨 service.tw_chip.get_chip_bundle 刷新；四源全 None 的斷線空殼視為失敗、保留上一輪並 5 分鐘短週期重試）；美股（海外股 `intl_stock` 亦同，但盤中／收盤判定改讀 Yahoo meta 的交易所時區與時段，見 `trading_session`）→UniversalMonitor 通用軸（趨勢方向±100＋技術＋短線動能，操作列由 `compute_trend_stance` 給；美股純 OHLCV 逃頂/抄底面板 2026-07-06 已撤下〔C1，回測近雜訊〕，台股籌碼未就緒時亦走此分支）。即時成交量＋台股週轉率（成交量÷已發行股數，`service.tw_chip.get_shares_outstanding`）與量能分位（**近 5 日均量**在個股自身歷史同口徑均量的 midrank 排名，非量比倍數；盤中排除尚未結算的今日棒）隨現價同步顯示。main 為 while 迴圈（儀表板內 b 重選代號／e 記錄已執行／q 結束）；畫框/面板/K 線側欄/可中斷等待 helper（_panel/_panel_stance/_print_with_kline 等）共用 `core/term_ui.py` 單一來源（W-7，2026-07-06 自 BTC_WATCH 抽出，BTC_WATCH 僅保留相容 re-export）；三軸融合 `_composite_panel` 定義於本檔；右側全高 **K 線側欄**同 BTC_WATCH（`_print_with_kline` 共用 helper，近 30 日日線、終端機過窄/資料不足自動退回單欄）。**波段執行可靠度三件套（2026-07-04，v3.30）**：①「交易計畫」面板——`watch_plan.json`（已入 .gitignore，範本 `watch_plan.example.json`）預寫進場區/停損/目標/倉位/有效期，面板顯示各價位距現價 % 與風報比 R，盤中改檔下一輪 60s 生效；②警戒引擎（core/watch_alerts）——觸價（入進場區/破停損/達目標）與 composite 訊號變化本地響鈴＋橫幅，遲滯防抖（觸發解除武裝、回撤 0.5% 才重武裝），每輪並順帶檢查 watch_plan 其餘標的觸價（背景警戒，盯一檔不漏他檔，上限 8 檔）；③觸發/執行日誌 `logs/watch_journal.jsonl`（gitignore；事件含觸發當下 trend/逃頂/抄底/action 快照，e 鍵記「已依計畫執行」）。穩定性（2026-07-04 稽核批1/2）：代號打錯（永久失敗）直接回選單不無限重試、暫時性失敗 3 次自動回上層且重試等待期間 b/q 可用、日線刷新失敗沿用 <1h 舊快取＋畫面標註（現價線獨立每 60s 不受影響）、prompt Ctrl+C/EOF 乾淨結束；上櫃股 resolved symbol 快取（不再每輪白打 .TW 404）。**異族審查修正（2026-12-02，v3.75）**：首抓依錯誤原因分流（網路／429／5xx 重試，404／無資料才判代號無效）、新股不足 50 根直接回選單、快取年齡顯示真實值、52 週位置與 ATR 風控列吃即時價、海外股以交易所當地日期判今日棒、計畫檔代號正規化（`2330.TW`＝`2330`）、告警狀態於日誌與響鈴完成後才提交、即時量依報價日期標「今日／MM-DD」
 
 docs/
@@ -81,7 +81,7 @@ core/
 
 service/
   local_db_reader.py  讀取本地 SQLite（15m 原始 / 重採樣日線），TTL 快取，全面 UTC 時區
-  market_data.py      BTC / DXY 歷史數據（五層備援：本地DB→Yahoo→Binance→Kraken→CryptoCompare）
+  market_data.py      BTC / DXY 歷史數據（四層備援：本地DB→Yahoo→Binance→Kraken）
                       + T 日數據縫合，全面 UTC 時區（修正 UTC+8 偏移 8 小時 bug）。
                       **每次更新重抓最後 `REFETCH_TAIL_DAYS`=3 天覆蓋**：舊版只從 last_date+1
                       往後接，而 last_date 那一列寫入時當日 K 棒往往還沒收（存下的是盤中殘值），
@@ -93,13 +93,13 @@ service/
   metric_history.py   指標歷史序列（SOPR／F&G）供抄底子項 PiT 滾動分位使用（2026-08-25 立）
   macro_events.py     總經事件行事曆（FOMC/CPI/PCE/非農）本地鏡像，與 Notion「BTC 總經事件」DB 同源；只用 stdlib 的零重依賴小模組；`build_macro_flags` 把 FRED 四指標轉成雷達旗標（缺值不給分）
   realtime.py         即時報價（Binance→Kraken→本地DB 三層備援）
-                      含資金費率/OI（Binance→Bybit→OKX 三層），Header 偽裝與 SSL 繞過
+                      含資金費率（Binance→Bybit→OKX 三層）與 OI（只有 Binance，U 本位＋幣本位加總），Header 偽裝與 SSL 繞過
                       各欄位追蹤 price_source / funding_rate_source / tvl_source
                       fetch_fng_history()：F&G 全史（alternative.me limit=0），供雷達回放與權重回測共用
-  macro_data.py       宏觀數據（FRED M2/CPI/PCE/非農/失業率、Yahoo 日圓、CoinGecko BTC.D、量子威脅）+ 全面靜態備援 _FALLBACK 字典 (v1.1)；FRED CSV 改取首欄當日期欄（修 observation_date 改名後靜默走備援的 bug）
+  macro_data.py       宏觀數據（FRED M2/CPI/PCE/非農/失業率、Yahoo 日圓、CoinGecko BTC.D；另有量子威脅靜態評估函式，目前沒有畫面使用）+ 全面靜態備援 _FALLBACK 字典 (v1.1)；FRED CSV 改取首欄當日期欄（修 observation_date 改名後靜默走備援的 bug）
   mock.py             代理指標與模擬數據（API 失敗降級備援）
   overview.py         今日大盤速覽指標降級解析（主流程與 fragment 共用 helper，含 funding/tvl is_real 旗標；資金費率抓不到時為 None，不用模擬值）
-  news.py             加密新聞多來源聚合去重（CryptoCompare/Cointelegraph/CoinDesk/Decrypt + CoinGecko 24h 熱搜）；_is_btc_crypto 嚴格過濾，只留比特幣/加密大盤、剔除山寨幣個別新聞
+  news.py             加密新聞多來源聚合去重（Cointelegraph/CoinDesk/Decrypt + CoinGecko 24h 熱搜）；_is_btc_crypto 嚴格過濾，只留比特幣/加密大盤、剔除山寨幣個別新聞
   news_i18n.py        Gemini 批次中文化（標題＋小結＋情緒）+ db/news_i18n.json 持久化快取（翻過不重翻）
   bottom_metrics.py   鏈上底部錨指標（bitcoin-data.com：Realized/Balanced/CVDD/MVRV-Z/SOPR）+ blockchain.info 歷史算力；429 長退避 + 12h json 快取（各指標分開記時間），純資料層；回傳各指標最後日期（Realized／MVRV-Z／SOPR 免費版固定晚 7 天），超過 9 天列為過舊
   market_snapshot.py  每日市場快照（OI U本位+幣本位加總、BTC.D、資金費率、價格落地 db/market_snapshot.json）；自建合約/情緒歷史供逃頂雷達算 OI 分位/BTC.D 趨勢，純資料層
@@ -172,7 +172,7 @@ tests/
   relative_low_backtest.py    抄底權重敏感度分析（鏡像逃頂版；swing low+60日反彈≥18% 為正樣本，擬合負費率/技術/F&G/長週期四維，grid 過擬合→採專家配重。長週期深跌 AUC 0.662 最強）
   funding_threshold_calib.py  資費門檻校準（離線手動跑，非 pytest）：以幣安資費史(2020-12+, ~2000日)回歸，各年化資費桶→其後60日最大回撤/反彈 + 頂/底單維 AUC + Youden 門檻，重訂逃頂正費率/抄底負費率給分階梯
   test_alert_logic.py         逃頂警報分級/去重/遲滯與分數Δ狀態機、週報時段閘門與去重，以及**資料缺值不得靜默**紅線（低檔加碼／熊市結束／套保缺值必推「哨兵失明」、不洗版、恢復清旗標；逃頂與合成行動缺值維持安靜）（monkeypatch 攔截 LINE 發送，19 項）。原 P4 馬丁重啟告警的測試已隨 2026-09-07 移除
-  test_flex_size.py           build_flex_message 40KB 大小防線、OI 快照過期/ETF 過舊警告與今日行動行測試（6 項）
+  test_flex_size.py           build_flex_message 40KB 大小防線、OI 快照過期/ETF 過舊警告與今日行動行測試（7 項）
   test_leverage_window.py     低檔加碼／熊市結束純函數守門（39 項，零網路、數字全用顯假值）：兩道閘門判定與缺值 ok=None、trigger_price 的二次式關係、**分批以訊號日累計且短暫解除不重置**（核心迴歸，另守同日重跑不重複計數與逾 90 天才歸零）、find_bear_low 的 30% 跌幅門檻（含同值取最早、start_pos 之前不入選）、熊市結束兩條件須同時成立，以及 **compact_rows 兩行不得超過 `2*_MIN_COL_W+2` 顯示寬度**（撐寬會毀掉 BTC_WATCH 全螢幕版面）
   core/test_radar_replay.py   三雷達歷史回放單元測試（合成資料：序列因果性/F&G 與資費注入/門檻事件統計，4 passed）
   core/test_action_ensemble.py 三軸合成行動決策矩陣測試（多空盤整分流/11 行動分支/邊界與警報門檻對齊/None 缺料處理，35 項〔10 函式含參數化展開〕）
@@ -182,7 +182,7 @@ tests/
   test_tw_chip_shares.py      get_shares_outstanding 單元測試（TWSE/TPEx OpenAPI 全 mock 零網路：命中/上櫃 fallback/日快取/抓取失敗退回舊快取）
   core/test_kline_ma.py       K 線側欄疊均線測試（11 項，零網路合成資料）：右框線逐列等寬／框內畫線而框外只給圖例＋箭頭／逐格對拍 K 棒不被均線蓋掉／歷史不足整條略過／`_dw_ansi` 不計色碼／圖例換行／終端過窄退回單欄／分市場天期（tw 5-20-60-240、us/crypto 5-20-200、未知類別回國際慣例組）／各線字元互異
   test_watcher_stability.py   watcher 韌性測試：永久失敗回選單／暫時失敗 3 次回上層且等待可按鍵／日線刷新失敗沿用舊快取／prompt Ctrl+C 乾淨結束／**籌碼源故障不中斷監控**（不拋、保留上一輪 bundle、成功清旗標）／**背景巡檢節流**（先剔本標的再取上限故發數恆為 BG_QUOTE_MAX、BG_QUOTE_SEC 窗內零請求、事件標記與 alert state 保留）
-  test_watcher_review_fixes.py watcher 異族審查修正回歸（57 項，2026-12-02，全 mock 不連網）：首抓錯誤分流／籌碼空殼不覆寫＋短週期重試／52 週與 ATR 吃即時價／海外股當地日期／計畫 key 正規化／快取年齡與退避／告警兩階段提交／即時量口徑／時段重抓／計畫檔頂層非物件／新股不足 50 根／`USD`／`USDT` 分類／`.TW`→`.TWO` 錯誤優先序
+  test_watcher_review_fixes.py watcher 異族審查修正回歸（59 項，2026-12-02，全 mock 不連網）：首抓錯誤分流／籌碼空殼不覆寫＋短週期重試／52 週與 ATR 吃即時價／海外股當地日期／計畫 key 正規化／快取年齡與退避／告警兩階段提交／即時量口徑／時段重抓／計畫檔頂層非物件／新股不足 50 根／`USD`／`USDT` 分類／`.TW`→`.TWO` 錯誤優先序
   test_stock_profile.py       stock_profile 純函數測試（24 項，合成資料、零網路零 DB）：兆元量級／USD 分級／非 USD 幣別（GBp）不分級且單位照 meta／成交額分位不受股數漂移影響〔幾何序列造「金額恆定但股數萎縮」〕／台美流動性門檻不共用／漲跌停欄美股須為 None 非 0／週轉率缺股數回 None／ATR 含跳空而振幅不含／融資欄缺失回 None／母體標示走 tech_from 非 history_from／無條件樣板句已移除／三個資料截止日／涵蓋率警示與區間過短回 None／量比平穩而全史分位飽和／位置交叉檢查只在單維獨大＋高位置才觸發／來源追蹤有印出／dims 結構化且帶 sub／`_momentum_block` 不外送被回測否決的 stance／render 讀結構化 dims 後樣式不變／無效代號 SystemExit 一行錯誤不吐 traceback
   radar_eval_standard.py      **雷達評估標準的單一真實來源**（2026-08-26 立；規格正本 vault `Github\Cow\雷達評估標準.md`）：事件門檻改用**波動標準化**（k_top=1.30／k_bot=1.90 × 該標的當下 60 日 σ），取代三套腳本原本共用的固定 ±18%／60 日——實測該門檻在 BTC 是 0.69σ、在 SPY 是 2.38σ，事件密度差 10 倍、隨機基準 precision 差 6.6 倍，**三個市場的 AUC/precision 從來就不可互相比較**。另提供 base_rate（隨機基準）與 lift（precision÷基準，跨市場唯一可比的數字）
   event_scale_survey.py       「18% 在各市場是幾倍波動」尺度調查 + k 掃描（10 個標的，定出 k_top/k_bot）
@@ -299,9 +299,9 @@ tests/
 | **散戶視角 (Level 1)** | 趨勢結構 | SMA50 vs SMA200 黃金/死亡交叉 + 年線斜率 |
 | | 道氏理論 | 20日高點 vs 前20日高點（HH/LH 判斷） |
 | | 情緒指數 | Alternative.me Fear & Greed，或 RSI/動能代理 |
-| **機構視角 (Level 2)** | AHR999 | (Price/SMA200)×(Price/指數增長估值)，< 0.45 = 歷史抄底 |
+| **機構視角 (Level 2)** | AHR999 | (Price/SMA200)×(Price/冪律估值)，< 0.45 = 歷史抄底 |
 | | MVRV Z-Score | (Price - SMA200) / 200日標準差，< 0 = 低估 |
-| | BTC 生態 TVL | DeFiLlama 鏈上鎖倉量，判斷資金流入/流出趨勢 |
+| | BTC 生態 TVL | DeFiLlama 鏈上鎖倉量，只看當下數值（沒有和前期比較） |
 | | ETF 淨流量(24h) | 價格變化 Proxy 模擬估算（非 Farside 真值），正＝機構買盤／負＝機構拋壓 |
 | | 資金費率 | 幣安永續合約當期費率，> 0.0274%（`FUNDING_HOT_8H`＝年化 30%）= 多頭過熱；0.01%~0.0274% = 溢價偏多；三家交易所都抓不到時顯示「無資料」 |
 | **宏觀視角 (Level 3)** | BTC vs DXY | 90日滾動相關係數，< -0.5 = 正常負相關 |
@@ -311,13 +311,15 @@ tests/
 | | 美國 CPI YoY | FRED，通膨年增率與趨勢 |
 
 #### 3. 熊市底部探測 (8 大指標)
-專門用於尋找歷史級別的長期買點，總分 100 分。評分 75+ 代表歷史極值底部，45 以下代表脫離底部區間。
+專門用於尋找歷史級別的長期買點，總分 100 分。分級：75 以上歷史極值底部、60–74 明確底部區間、45–59 可能底部區、25–44 震盪修正區、未滿 25 牛市／高估區。
 包含：**AHR999** (滿分20)、**MVRV Z-Score** (18)、**Pi Cycle Gap** (15)、**200週均線比值** (15)、**Puell Multiple** (12)、**月線 RSI** (10)、**冪律支撐倍數** (5)、**Mayer Multiple** (5)。
 
 #### 4. 四季理論目標價預測
 基於比特幣減半週期（約4年）劃分四季，整合歷史漲跌倍數遞減規律與冪律模型，預測未來 12 個月目標價。
 * **春 (月0-11)**：多頭啟動 / **夏 (月12-23)**：FOMO蔓延 / **秋 (月24-35)**：空頭確立 / **冬 (月36-47)**：恐慌拋售。
-* 演算法結合「歷史中位數倍數遞減 (÷3.5) 模型」與「冪律走廊 (Power Law)」，給出保守、中位數、樂觀三種目標價與信心區間。
+* 時間季節之外再看市場狀態（`SEASON_ENGINE = "v2"`，時間 × 市場共十二種組合），兩者不一致時以組合後的有效季節為準；判不準的組合不給目標價。
+* **牛市高點**：減半日價格 × 歷史漲幅倍數，每輪除以 3.5 遞減；本輪高點已出現時，改以實際倍數校正。
+* **熊市低點**：前幾輪跌幅的趨勢外推。兩者都給保守、中位、樂觀三個價位。
 
 ---
 
@@ -339,8 +341,8 @@ tests/
 
 #### 3. 輔助決策模組
 * **綜合策略建議**：依據當前乖離率、RSI、趨勢狀態，動態給出「絕佳進場買點」（資費過熱、無資料或現價已跌破防守線時改為提醒，不寫買點）、「離 EMA20 較遠，進場留意回檔」、「跌破短期均線觀望」等文字與顏色提示。
-* **未平倉量 (OI) 監控**：即時抓取 Binance 永續合約 OI 與 60 秒變化率，輔助判斷趨勢是建倉推動還是平倉衰竭。
-* **倉位計算機（固定比例風險，非 Kelly 公式）**：輸入總本金與單筆風險（預設 2%、上限 10%），依據進場價與止損價距離（風險金額÷停損距離），自動計算開倉 BTC 數量與建議槓桿。
+* **未平倉量 (OI)**：本頁目前沒有顯示；OI 用在 Tab 1 的逃頂與抄底評分。
+* **倉位計算機（固定比例風險，非 Kelly 公式）**：輸入總本金與單筆風險（預設 2%、上限 10%），依據進場價與止損價距離（風險金額÷停損距離），自動計算開倉 BTC 數量與槓桿倍數；超過 1.5 倍時以 1.5 倍為上限，並重算實際風險。
 
 ---
 
@@ -377,7 +379,10 @@ tests/
 模擬歷史上持續滾動操作雙幣理財的長期績效，對比買入持有 (Buy & Hold)。**單檔策略，和 Tab 3 的三檔即時建議不是同一套**，績效不能互相套用。
 
 #### 子分頁 3：🐂 牛市雷達準確度
-驗證長週期羅盤評分的歷史預測能力：回測每次評分觸發特定閾值後的後續報酬，同時疊加 MA50 視覺化。
+檢查「收盤 > SMA200、SMA50 > SMA200、SMA200 上升」三條件同時成立時，和 4 段事先指定的牛市區間（2017、2020-10～2021-04、2023-10～2024-03、2024-10～2025-01）吻合多少：
+* 列出整體準確度、牛市捕捉率、誤報天數、踏空天數。
+* AHR999 抄底門檻可用滑桿調整（0.3～1.5）。
+* 牛市區間是人工指定的，數字只能看吻合度，不代表預測能力。
 
 #### 子分頁 4：📈 多週期回測 (Multi-TF)
 結合日線宏觀過濾 + 15 分鐘精確進場，消除純日線回測的時間解析度不足：
@@ -394,10 +399,10 @@ tests/
 | **進階模式** | 六層優先級出場（Climax→ATR停損→ATR目標→Chandelier→Time Stop→EMA） | 短中期波段、精細風控 |
 
 六層出場優先級：
-1. **Climax Exit**：正乖離 > 30% 或爆量長上影線（散戶 FOMO 頂部訊號）
+1. **Climax Exit**：收盤高於 20 日均線 30% 以上；或成交量超過 20 日均量 5 倍，且長上影線（超過實體一半）或收黑
 2. **ATR 停損**：當日**最低價**跌破 `進場開盤價 - N×前一日ATR`（盤中觸發），以停損價結算；跳空跌破則以開盤價結算（較保守）
 3. **ATR 目標**：當日**最高價**達 `進場開盤價 + M×前一日ATR`（盤中觸發），以目標價結算；跳空衝過則以開盤價結算。同日若停損與目標皆觸發 → 保守採停損
-4. **Chandelier Exit**：追蹤止利（N 日最高點 - K×ATR）。第 1、4、5、6 層都是收盤確認、次日開盤賣出
+4. **Chandelier Exit**：追蹤止利（進場後最高價 − 2×ATR）。第 1、4、5、6 層都是收盤確認、次日開盤賣出
 5. **Time Stop**：持倉 ≥ 15 日且淨報酬 < 5%，強制出場
 6. **EMA 停損**：跌破防守均線（最後防線）
 
@@ -456,9 +461,10 @@ python scripts/test_flex_message.py
 | 類別 | 來源 | 說明 |
 |------|------|------|
 | BTC 15m K 線 | **本地 SQLite DB** (0th) | 由 collector 預先收集並 push 至 repo，Streamlit 直接讀取 |
-| BTC 歷史 OHLCV | Yahoo Finance → Binance → Kraken → **CryptoCompare** | 四層備援（無本地 DB 時啟用），覆蓋 2010 年起完整歷史 |
+| BTC 歷史 OHLCV | 本地 DB → Yahoo Finance → Binance → Kraken | 四層備援；沒有本地資料時從 2015-01-01 起抓 |
 | 即時價格 | Binance → **Kraken** → **本地 15m DB** | 三層備援；企業防火牆封鎖 Binance 時自動切換，UI 標示目前來源 |
-| 即時 OI/資金費率 | Binance → **Bybit** → **OKX** | 三層備援；Binance fapi 遭封鎖時自動切換，UI 標示目前來源 |
+| 即時資金費率 | Binance → **Bybit** → **OKX** | 三層備援；Binance fapi 遭封鎖時自動切換，UI 標示目前來源 |
+| 即時 OI | Binance（U 本位＋幣本位） | 沒有備援；缺任一邊就留空，不拿單邊當總量 |
 | 鏈上 TVL | DeFiLlama API | Bitcoin DeFi 生態鎖倉量 |
 | 穩定幣市值 | DeFiLlama API | 全球穩定幣流通量 |
 | 恐懼貪婪指數 | Alternative.me | 市場情緒代理 |
@@ -522,19 +528,20 @@ python collector/btc_price_collector.py --push
 python collector/btc_price_collector.py --year 2021 --push
 ```
 
-### 五層備援優先序
+### 四層備援優先序
 1. `0th` 本地 SQLite DB（最穩，毫秒級讀取）
 2. `1st` Yahoo Finance（加入 User-Agent 偽裝）
 3. `2nd` Binance REST（部分 Cloud IP 受封鎖）
 4. `3rd` Kraken（無地理封鎖）
-5. `4th` CryptoCompare（最強歷史覆蓋率）
 
 ---
 
 ## Streamlit 防休眠設定
 
-Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使用 GitHub Actions 每日兩次自動 Ping 保持喚醒。
-* 於 Repo Secrets 新增 `STREAMLIT_APP_URL` 即可啟動 `.github/workflows/keepalive.yml`。
+Streamlit Community Cloud 在 **12 小時無流量**後自動休眠（官方文件，2026-12-31 查）。
+
+`.github/workflows/keepalive.yml` 寫的是每日兩次 Ping，但**目前在 GitHub 上是停用狀態**，這條自動喚醒沒有在跑。
+* 要恢復：到 GitHub Actions 啟用該 workflow，並確認 Repo Secrets 有 `STREAMLIT_APP_URL`。兩次 Ping 剛好隔 12 小時，排程稍有延遲就可能來不及，恢復時宜加密頻率。
 
 ---
 
@@ -549,6 +556,7 @@ Streamlit Community Cloud 在 **7 天無流量**後自動休眠。本專案使�
 - **fix(snapshot)**: 「OI 快照幾天沒更新」只看有 OI 值的日期，當天沒抓到不再算有更新
 - **fix(collector)**: K 線抓取失敗時結束碼改為 1；其餘年份與快照照樣存檔、推送
 - **test**: 新增 `tests/test_yoryoku_20261231_g2.py`
+- **docs**: README 全文對照程式更正：CryptoCompare 已移除、OI 沒有備援、牛市雷達與四季預測的實際算法、防休眠排程目前停用等
 
 ### v3.96 (2026-12-31)
 
@@ -2169,4 +2177,4 @@ watcher 面板誠實化：移除已回測無效的 Hash Ribbons 參考訊號、�
 
 ---
 
-**最後更新：2026-12-31（v3.97；架構檔案清單、排程、數據來源與底部 8 指標配分已對照程式，其餘段落只讀過）**
+**最後更新：2026-12-31（v3.97；版本紀錄以外的段落已對照程式，文中引用的回測數字未重跑）**
