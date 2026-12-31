@@ -53,7 +53,7 @@ def _backtest(btc, product_type):
         if product_type == "BUY_LOW" and row["EMA_20"] < row["SMA_50"]:
             continue
         try:
-            targets = calculate_ladder_strategy(row, product_type, t_days=T_DAYS)
+            targets = calculate_ladder_strategy(row, product_type, t_days=T_DAYS, rate=0.0)   # 只看權利金，不含活存利息
         except Exception:
             continue
         fixing = close[k + T_DAYS]

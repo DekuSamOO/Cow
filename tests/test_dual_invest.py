@@ -105,9 +105,8 @@ class TestCalculateBsApy:
         """
         apy_3d  = calculate_bs_apy(S=50000, K=55000, T_days=3,  sigma_annual=0.60)
         apy_30d = calculate_bs_apy(S=50000, K=55000, T_days=30, sigma_annual=0.60)
-        # 兩者都應 >= 最小值保護
-        assert apy_3d  >= 0.05
-        assert apy_30d >= 0.05
+        assert apy_3d  > 0
+        assert apy_30d > 0
 
     def test_zero_days_returns_zero(self):
         """T_days <= 0 時應返回 0.0（避免除零錯誤）"""
@@ -119,14 +118,19 @@ class TestCalculateBsApy:
         apy = calculate_bs_apy(S=50000, K=50000, T_days=-5, sigma_annual=0.60)
         assert apy == 0.0
 
-    def test_minimum_apy_protection(self):
-        """
-        APY 最小值保護：即使期權幾乎無價值，APY 也應 >= 0.05 (5%)。
-        使用極端 OTM 情況觸發最小值。
-        """
+    def test_no_default_floor(self):
+        """期權幾乎無價值時照實回傳接近 0，不可封底成 5%（2026-12-31 使用者拍板）。"""
         apy = calculate_bs_apy(S=50000, K=500000, T_days=1,
                                 sigma_annual=0.60, option_type='call')
-        assert apy >= 0.05, f"APY 最小值保護失效，實際: {apy:.6f}"
+        assert apy == pytest.approx(0.0, abs=1e-9)
+
+    def test_ladder_shows_real_low_apy(self, monkeypatch):
+        """梯形表的極價外檔：買低顯示活存利率、賣高顯示 0，不是 5%。"""
+        import strategy.dual_invest as di
+        monkeypatch.setattr(di, "get_dynamic_risk_free_rate", lambda: 0.03)
+        row = pd.Series({"ATR": 100.0, "close": 100_000.0, "BB_Upper": 150_000.0, "BB_Lower": 60_000.0})
+        assert di.calculate_ladder_strategy(row, "BUY_LOW")[2]["APY(年化)"] == "3.0%"
+        assert di.calculate_ladder_strategy(row, "SELL_HIGH")[2]["APY(年化)"] == "0.0%"
 
     def test_higher_sigma_higher_apy(self):
         """
@@ -235,7 +239,7 @@ class TestCalculateLadderStrategy:
             assert apy_str.endswith('%'), f"APY 格式錯誤: {apy_str}"
             # 可解析為 float
             apy_val = float(apy_str.rstrip('%'))
-            assert apy_val >= 5.0, f"APY 應 >= 5%（最小值保護），實際: {apy_val}"
+            assert apy_val >= 0, f"APY 不應為負，實際: {apy_val}"
 
     def test_distance_is_positive(self):
         """Distance（行權價與現價的距離百分比）應 > 0"""
@@ -349,3 +353,37 @@ class TestLivePriceBasis:
         from handler.tab_dual_invest import _make_dual_cache_key
         df = pd.DataFrame({"close": [1.0]}, index=[pd.Timestamp("2026-12-23")])
         assert _make_dual_cache_key(df, 3, 60_100) != _make_dual_cache_key(df, 3, 60_900)
+
+
+class TestFairApy:
+    """公平年化（2026-12-31，紅隊 C4-01）：期望值為手算，S=100、σ=0.6、r=4%、不封底。"""
+
+    @pytest.mark.parametrize("k,days,kind,want,tol", [
+        (50, 3, "put", 0.040007, 1e-6),      # 極價外買低＝只剩利息
+        (97, 3, "put", 1.24966, 1e-5),
+        (110, 30, "put", 1.68279, 1e-5),     # 價內 30 天：近似式（權利金＋r）會差 20 個百分點
+        (105, 7, "call", 0.78709, 1e-5),
+        (200, 3, "call", 0.0, 1e-9),         # 賣高鎖 BTC，不可加 USDT 利率
+    ])
+    def test_hand_cases(self, k, days, kind, want, tol):
+        assert calculate_bs_apy(100, k, days, 0.6, kind, 0.0, rate=0.04) == pytest.approx(want, abs=tol)
+
+    def test_floor_applied_last(self):
+        assert calculate_bs_apy(100, 50, 3, 0.6, "put", 0.05, rate=0.0314) == pytest.approx(0.05)
+
+    def test_buy_low_never_below_risk_free(self):
+        for k in (50, 80, 95, 100, 120):
+            assert calculate_bs_apy(100, k, 7, 0.6, "put", 0.0, rate=0.03) >= 0.03
+
+    def test_backtest_does_not_use_live_rate(self, monkeypatch):
+        import strategy.dual_invest as di
+        monkeypatch.setattr(di, "get_dynamic_risk_free_rate", lambda: pytest.fail("回測不可抓今天的利率"))
+        assert di.calculate_bs_apy(100, 97, 3, 0.6, "put", 0.0, rate=0.0) * 3 / 365 == pytest.approx(0.0100351, abs=1e-6)
+
+    def test_backtest_call_site_passes_zero_rate(self, monkeypatch):
+        """上一條只驗函式；這條跑整支回測，防呼叫端漏傳 rate=0。"""
+        import strategy.dual_invest as di
+        monkeypatch.setattr(di, "get_dynamic_risk_free_rate", lambda: pytest.fail("回測不可抓今天的利率"))
+        df = pd.DataFrame({"close": 100.0, "ATR": 1.0, "BB_Upper": 101.0, "BB_Lower": 99.0, "EMA_20": 100.0,
+                           "SMA_50": 90.0}, index=pd.date_range("2026-06-01", periods=5))
+        assert "Open" in list(di.run_dual_investment_backtest(df)["Action"])

@@ -34,7 +34,7 @@ def test_dual_marks_idle_usdt_to_final_close():
 # ── C4-05 梯形校準：到期單點結算＋即時建議的濾網 ────────────────────────
 def _ladder(monkeypatch, close, product, high=None, low=None, ema=100.0, sma=90.0, strike=110.0):
     import tests.dual_invest_ladder_calib as c
-    monkeypatch.setattr(c, "calculate_ladder_strategy", lambda row, p, t_days: [
+    monkeypatch.setattr(c, "calculate_ladder_strategy", lambda row, p, t_days, rate=None: [
         {"Type": "中性", "Strike": strike, "APY(年化)": "5%", "Distance": 10.0}])
     df = _dual_df(close, ema, sma)
     df["high"], df["low"] = high or df["close"], low or df["close"]

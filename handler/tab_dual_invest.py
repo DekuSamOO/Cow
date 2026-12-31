@@ -150,7 +150,7 @@ def _build_ladder_chart(btc: pd.DataFrame, suggestion: dict,
         ), row=2, col=1)
         # DeFi 活存基準虛線
         fig.add_hline(y=defi_yield, line_color='#64b5f6', line_dash='dash',
-                      annotation_text=f"機會成本 {defi_yield:.1f}%", row=2, col=1)
+                      annotation_text=f"機會成本 {defi_yield:.1f}%（僅買低適用）", row=2, col=1)
 
     fig.update_layout(
         height=700, template="plotly_dark",
@@ -181,7 +181,9 @@ def render(btc, realtime_data):
 
     st.info(
         f"💡 **DeFi 機會成本參考**: Aave USDT 活存約 **{defi_yield:.2f}%** 年化{defi_note}。"
-        f"  若 APY(年化) 低於此值，建議改為單純放貸。"
+        f"  下表 APY 是模型粗估，波動用 ATR 估、通常偏高；"
+        f"只適合比較同一方向各檔的高低（買低含活存利息、賣高不含），不能拿來判斷平台報價划不划算。"
+        f"買低的平台報價若低於活存，單純放貸更好。"
     )
 
     curr_row      = btc.iloc[-1]

@@ -36,7 +36,7 @@ from core.trend_direction import compute_trend_score, trend_meta    # noqa: E402
 from core.action_ensemble import compute_trend_stance, compute_composite_action  # noqa: E402
 from core.relative_high_tw import (compute_relative_high_tw, reachable_max_tw, relative_high_tw_meta,  # noqa: E402
                                    vol_snapshot, VOL_WINDOW)
-from service.ohlc_universal import (classify_symbol, fetch_ohlc,            # noqa: E402
+from service.ohlc_universal import (classify_symbol, dividend_adjusted, fetch_ohlc,            # noqa: E402
                                     fetch_live_quote, live_quote_freshness, KIND_LABEL,
                                     is_daily_bar_forming, resolve_live_volume,
                                     fetch_quote_meta, trading_session)
@@ -407,6 +407,15 @@ class UniversalMonitor:
             events += [dict(e, msg=e["msg"] + "〔背景標的〕") for e in evs]
         return events
 
+    def _adjusted_view(self, df):
+        """逃頂雷達用的含息還原日線＋重算指標；同一份日線只算一次（日線每小時才換）。"""
+        if df["adj_factor"].eq(1.0).all() if "adj_factor" in df.columns else True:
+            return df                       # 沒配息 → 與原本完全相同
+        cached = getattr(self, "_adj_view", None)
+        if cached is None or cached[0] is not df:
+            self._adj_view = cached = (df, calculate_technical_indicators(dividend_adjusted(df)))
+        return cached[1]
+
     def render(self, df):
         os.system("cls" if os.name == "nt" else "clear")
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -523,7 +532,8 @@ class UniversalMonitor:
         if self.is_tw and self._chip is not None:
             # 法人可能單獨沿用更舊的一天（_merge_chip）→ 均量要截到法人自己的資料日
             chip = {**self._chip, "inst_as_of": self._chip_dates.get("institutional")}
-            high = compute_relative_high_tw(row, df, chip=chip, forming_last=forming)
+            adj_df = self._adjusted_view(df)      # row 與 df 要同一份：RSI 讀 row、背離讀 df
+            high = compute_relative_high_tw(adj_df.iloc[-1], adj_df, chip=chip, forming_last=forming)
             cap = reachable_max_tw(high[1])
             _, top_rows = _panel(high, relative_high_tw_meta, cap, "逃頂訊號（台股籌碼）",
                                  ("technical", "valuation", "volume", "leverage", "institution",
@@ -537,7 +547,9 @@ class UniversalMonitor:
                     "  ⚠ 台股逃頂 v0.5〔2026-07-02 全市場 swing 回測拍板〕：靠估值(PE/PB絕對",
                     "     AUC~0.63)+量能見頂(0.648)；已移除逃頂結構(0.483)。",
                     "     抄底分數已撤下（2026-12-25）：重驗總分 AUC 0.486，與亂猜無異。",
-                    "     法人、量價背離(2026-11-20 修正回測 0.509)為弱維(AUC<0.55) 僅參考。"]
+                    "     法人、量價背離(2026-11-20 修正回測 0.509)為弱維(AUC<0.55) 僅參考。",
+                    "     技術、量價用含息還原價（除息缺口不算下跌），RSI 可能與上方短線動能不同；",
+                    "     上列 AUC 是未還原口徑算的，尚未重跑。"]
             note.insert(1, _mmr_line(self._mmr))
             if self._chip_err:
                 # 籌碼源本輪失敗但手上有舊 EOD 檔 → 續用並如實標註（上方 as_of 就是它的日期）

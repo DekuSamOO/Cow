@@ -125,7 +125,7 @@ def get_dynamic_risk_free_rate() -> float:
     return _RISK_FREE_FALLBACK
 
 
-def calculate_bs_apy(S, K, T_days, sigma_annual, option_type='call', apy_floor=0.05):
+def calculate_bs_apy(S, K, T_days, sigma_annual, option_type='call', apy_floor=0.0, rate=None):
     """
     Black-Scholes 期權定價 → 年化 APY
 
@@ -134,13 +134,18 @@ def calculate_bs_apy(S, K, T_days, sigma_annual, option_type='call', apy_floor=0
     - 備援使用 MakerDAO DSR
     - 最終 fallback: 4%
     - 利率帶 1 小時本地快取，不影響 APY 計算效能
+
+    回傳「公平年化」：讓整張產品現值等於本金的利率（2026-12-31，紅隊 C4-01）。
+    買低鎖的是 USDT，公平值含這段期間的利息，所以一定 ≥ r；賣高鎖的是 BTC，不加 USDT 利率。
+    rate：指定無風險利率；不給＝抓即時值。回測傳 0（閒置的 USDT 也沒計息，兩邊一致，
+    而且結果不會隨執行當天的利率變）。
     """
     if T_days <= 0:
         return 0.0
     T = T_days / 365.0
 
     # [Task #6] 動態獲取無風險利率（帶快取，通常不會發出 HTTP 請求）
-    r = get_dynamic_risk_free_rate()
+    r = get_dynamic_risk_free_rate() if rate is None else rate
 
     def norm_cdf(x):
         return 0.5 * (1 + math.erf(x / math.sqrt(2)))
@@ -150,18 +155,18 @@ def calculate_bs_apy(S, K, T_days, sigma_annual, option_type='call', apy_floor=0
 
     if option_type == 'call':
         price = S * norm_cdf(d1) - K * np.exp(-r * T) * norm_cdf(d2)
-        principal = S
+        coupon = 1 / (1 - price / S) - 1
     else:
         price = K * np.exp(-r * T) * norm_cdf(-d2) - S * norm_cdf(-d1)
-        principal = K
+        coupon = 1 / (np.exp(-r * T) - price / K) - 1
 
-    apy = (price / principal) * (365 / T_days)
-    # C-9（2026-07-06）：地板改參數——live 顯示維持 0.05（模擬交易所報價下限，
-    # 權利金懸崖 calib 已記錄）；回測端傳 0.0，避免「每單保底 5% APY」與 C-7 疊加樂觀。
+    apy = coupon * (365 / T_days)
+    # 2026-12-31 使用者拍板：畫面不再封底 5%（舊版把 0～5% 都顯示成 5%），預設 0＝不封底。
+    # 有傳 apy_floor 時最後才套：先封底再加利息會把 3% 變成 8%
     return max(apy, apy_floor)
 
 
-def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
+def calculate_ladder_strategy(row, product_type, t_days=3, price=None, rate=None):
     """
     生成 3 檔梯形行權價建議 (含 BS APY 預估)
     product_type: 'SELL_HIGH' | 'BUY_LOW'
@@ -177,6 +182,7 @@ def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
     少被行權、保部位為刻意取捨（非未擬合疏漏）。要改偏好重跑 calib 即可。
     ⚠ 2026-12-30 口徑修正，尚未重跑：當時行權率以盤中觸價判定、也沒排除週末與空頭，會高估；
     校準腳本已改看到期日收盤並套同一組濾網。上面的權利金數字也是當時的樣本。
+    ⚠ 2026-12-31 起買低含本金利息、且不再封底 5%，上面的 5% 與 10.4% 都是舊口徑。
     """
     atr = row['ATR']
     close = row['close'] if price is None else float(price)
@@ -187,7 +193,7 @@ def calculate_ladder_strategy(row, product_type, t_days=3, price=None):
     opt_type = 'call' if product_type == "SELL_HIGH" else 'put'
 
     def _apy_str(strike):
-        apy = calculate_bs_apy(close, strike, t_days, sigma, opt_type) * 100
+        apy = calculate_bs_apy(close, strike, t_days, sigma, opt_type, rate=rate) * 100
         return f"{apy:.1f}%"
 
     targets = []
@@ -414,7 +420,7 @@ def run_dual_investment_backtest(
             locked_yield = calculate_bs_apy(
                 curr_row['close'], strike_price, duration, vol_open,
                 'call' if product_type == "SELL_HIGH" else 'put',
-                apy_floor=0.0,
+                apy_floor=0.0, rate=0.0,
             ) * (duration / 365)
 
             state = "LOCKED"

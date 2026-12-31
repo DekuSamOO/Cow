@@ -133,6 +133,34 @@ def _tw_candidates(yahoo_symbol: str) -> list:
     return candidates
 
 
+def _adj_factors(close: pd.Series, adj, tol: float = 1e-5) -> pd.Series:
+    """除息還原係數，最後一段＝1；沒有 adjclose 就全為 1（等於不還原）。
+
+    同一段（兩次除息之間）用同一個係數（中位數），不可逐日用 adjclose/close：那個比值每天有
+    約 1e-7 的浮點差，會把「同價平手」拆開，讓 core.divergence 的嚴格極值憑空多出樞紐。
+    實測 60 檔 369 次除息：非除息日最大跳動 5e-7、最小除息跳動 1.4e-3，1e-5 分得開。"""
+    if adj is None:
+        return pd.Series(1.0, index=close.index)
+    ratio = pd.Series(adj, index=close.index, dtype=float) / close
+    ratio = ratio.where(ratio > 0).ffill().bfill()      # 缺值、0 都沿用同一段的係數
+    if ratio.isna().all():
+        return pd.Series(1.0, index=close.index)
+    seg = (ratio.pct_change().abs() > tol).cumsum()
+    k = ratio.groupby(seg).transform("median")
+    return k / k.iloc[-1]
+
+
+def dividend_adjusted(df: pd.DataFrame) -> pd.DataFrame:
+    """OHLC 換成含息還原價（成交量不動），給背離、RSI、短期報酬這類「比較不同天價格」的指標用。
+    現價、52 週高低、停損、交易計畫一律用原始 df。沒有 adj_factor 欄就原樣回傳。"""
+    cols = ["open", "high", "low", "close", "volume"]
+    if "adj_factor" not in df.columns:
+        return df
+    out = df[cols].copy()
+    out[cols[:4]] = out[cols[:4]].mul(df["adj_factor"], axis=0)
+    return out
+
+
 def fetch_ohlc(yahoo_symbol: str, rng: str = "10y") -> pd.DataFrame:
     """
     Yahoo v8 chart JSON → 日線 OHLCV，欄位用 core 期望的 lowercase、index 去時區。
@@ -180,7 +208,10 @@ def fetch_ohlc(yahoo_symbol: str, rng: str = "10y") -> pd.DataFrame:
         "open": q["open"], "high": q["high"], "low": q["low"],
         "close": q["close"], "volume": q["volume"],
     }, index=pd.to_datetime(res["timestamp"], unit="s"))
+    adj = (res["indicators"].get("adjclose") or [{}])[0].get("adjclose")
+    df["adj_factor"] = adj if adj is not None else float("nan")
     df = df[df["close"].notna()].copy()   # 停牌/缺資料的列剔除
+    df["adj_factor"] = _adj_factors(df["close"], None if adj is None else df["adj_factor"])
     # Yahoo 對台股偶爾回「有價無量」的幽靈列（volume=0 但 OHLC 正常、當天實際有成交）：
     # 實測近 10 年 6782 有 1 筆（2026-07-10）、2454 4 筆、1101 7 筆、6509 9 筆；美股/幣對 0 筆。
     # 留著會混進量能分位母體，也會把含它的 N 日均量整段拉低。轉 NaN 而非刪列——價格那根是
