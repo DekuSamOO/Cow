@@ -123,7 +123,7 @@ def main():
     if _live is not None and _dfc and _px and abs(_px / _dfc - 1) > 0.005:
         out.append("  ⚠️ K 棒收盤與現價差 %+.2f%%，以現價換算盤中 AHR999 ≈ %.4f（僅參考，閘門看收完日線）"
                    % ((_dfc / _px - 1) * 100, _live))
-    out.append("  cycle ATH: %s @ %s（距今 %s 天）"
+    out.append("  cycle ATH: %s @ %s（算到最近收盤日 %s 天）"
                % (data.get("cycle_ath"), data.get("cycle_ath_date"),
                   data.get("days_since_ath")))
     out.append("")
@@ -152,7 +152,7 @@ def main():
     out.append("  低檔加碼狀態（state）: lev_window_open=%s, lev_closed_days=%s"
                % (state.get("lev_window_open"), state.get("lev_closed_days")))
     out.append("  熊市結束已確認 ? %s" % bool(state.get("d3_confirmed")))
-    out.append("  本波低點: %s @ %s（距今 %s 天）"
+    out.append("  本波低點: %s @ %s（算到最近收盤日 %s 天）"
                % (data.get("bear_low_since_ath"), data.get("bear_low_date"),
                   data.get("days_since_bear_low")))
     out.append("")

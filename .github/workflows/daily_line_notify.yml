@@ -11,6 +11,11 @@ on:
   # 監控：~/.claude/nightly/nightly_health.py 依時段檢查。
   # 回退＝加回 schedule 三行 cron（'23 1 * * *'、'39 5 * * *'、'27 10 * * *'＝舊 09:23／13:39／18:27），並停用 cron-job.org 戰情工作。
   workflow_dispatch:
+    inputs:
+      accept_stale_state:
+        description: '收到「狀態鏈斷裂」且確認沒有漏掉的紀錄時才勾：接受舊狀態、恢復推播'
+        type: boolean
+        default: false
 
 # 2026-11-20（余力 D 紅隊 D2 No.3）：同一時間只跑一場，手動 dispatch 撞上排程時排隊、不平行，
 # 否則兩場還原同一份 state、各推一次「只推一次」的指示（雙推）。不取消進行中的那場。
@@ -95,15 +100,18 @@ jobs:
         # 觸發本 run 的 cron（供週報 cron-gate 判斷是否傍晚場次；手動 dispatch 時為空字串）
         CRON_SCHEDULE: ${{ github.event.schedule }}
         DEFENSE_CONFIG_JSON: ${{ secrets.DEFENSE_CONFIG_JSON }}
+        STATE_ACCEPT_STALE: ${{ github.event.inputs.accept_stale_state }}
       run: |
         python scripts/daily_line_notify.py
 
     # 上傳最新逃頂警報狀態（保留 90 天，見下方 retention-days）
     - name: Upload escape alert state
+      id: upload_state
       # 還原失敗那場是空 state，不可上傳（否則成為「最新 artifact」，下一場還原到空狀態且年齡新鮮、守門放行）
       # always()：腳本中途丟例外時，前面已推出、已存檔的旗標也要上傳，否則下一場還原到上一份（年齡 <30h、
       # 守門放行）會重推（2026-11-20，D2 No.3）。還原失敗那場例外（空 state 不可蓋掉好的 artifact）。
-      if: always() && env.STATE_RESTORE_FAILED != '1'
+      # STATE_CHAIN_BROKEN＝還原到太舊的狀態（腳本開場判定）：上傳會讓舊狀態變成「剛產生」、下一場就放行
+      if: always() && env.STATE_RESTORE_FAILED != '1' && env.STATE_CHAIN_BROKEN != '1'
       uses: actions/upload-artifact@v5
       with:
         name: escape-alert-state
@@ -119,8 +127,19 @@ jobs:
     # 「只推一次」旗標沒上傳 → 下一場重複推播），改由腳本寫標記檔、這一步在上傳**之後**才判失敗，
     # 讓 GitHub 寄失敗信、下面的 Alert on failure 也會試推一次。失敗的那則因 state 未前進，下一場會重送。
     - name: Fail if any LINE push failed
+      env:
+        UPLOAD_OUTCOME: ${{ steps.upload_state.outcome }}
       run: |
         rc=0
+        # 上傳失敗＝下一場會接到舊狀態、把「只推一次」的指示再推一次，不可顯示綠燈
+        if [ "$UPLOAD_OUTCOME" = "failure" ]; then
+          echo "狀態檔上傳失敗：下一場可能重複推播"
+          rc=1
+        fi
+        if [ "$STATE_CHAIN_BROKEN" = "1" ]; then
+          echo "還原到的狀態太舊（已跳過上傳，只推一次的指示已擋）"
+          rc=1
+        fi
         if [ "$STATE_RESTORE_FAILED" = "1" ]; then
           echo "本場 state 還原失敗（已跳過上傳，只推一次的指示已擋）"
           rc=1

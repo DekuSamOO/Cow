@@ -103,6 +103,40 @@ def closed_daily_last(df, col: str):
     return float(v), str(closed.index[-1])[:10]
 
 
+def since_ath_fields(df, cycle_ath, ath_dt) -> dict:
+    """距 ATH 天數、ATH 之後的最低收盤與距低天數，**只看收完的日線**（UTC 日切）。
+
+    回傳鍵 `days_since_ath`／`bear_low_since_ath`／`bear_low_date`／`days_since_bear_low`，
+    算不出的為 None。LINE 哨兵與 BTC_WATCH 共用這一份。
+
+    2026-12-31：原本低點會吃到今日盤中 K 棒，插針就誤推「網格下限下移」，而且參考下限只降不升，
+    寫低了不會自己回來；天數原本用「現在」相減，判定用的卻是昨天的收盤，等於多算一天。
+    天數改以最後一根收完的日線為準，與 AHR999／D3 判定用的收盤同一天。
+    """
+    out = {"days_since_ath": None, "bear_low_since_ath": None,
+           "bear_low_date": None, "days_since_bear_low": None}
+    if df is None or ath_dt is None or "close" not in getattr(df, "columns", []):
+        return out
+    today = datetime.now(timezone.utc).date()
+    closed = df["close"][df.index.date < today].dropna()
+    if closed.empty:
+        return out
+    days = closed.index.date
+    ath_day = ath_dt.date()
+    out["days_since_ath"] = max(0, (days[-1] - ath_day).days)   # ATH 就在今天（未收）→ 0
+    if not cycle_ath or cycle_ath <= 0:
+        return out
+    from core.leverage_window import find_bear_low
+    keep = days >= ath_day
+    low, pos = find_bear_low(closed.values[keep], cycle_ath)
+    if low is not None:
+        low_day = days[keep][pos]
+        out["bear_low_since_ath"] = low
+        out["bear_low_date"] = str(low_day)
+        out["days_since_bear_low"] = (days[-1] - low_day).days
+    return out
+
+
 def crosscheck_daily_rsi(window: int = HEDGE_G3_WINDOW):
     """對拍源的 RSI：**15m DB 重採樣成 1D**，回傳 `(rsi14, rsi_peak, closed_date)`。
 

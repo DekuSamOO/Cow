@@ -254,8 +254,7 @@ class BitcoinMonitor:
             import pandas as pd
             # 來源＝Binance **USDⓈ-M 永續合約**（fapi）日 K、最多 1500 根，且**含當日未收那根**。
             # 與 LINE 哨兵（Cow DB 現貨 15m 合成日線）不是同一條價格序列：永續有基差、根數有上限。
-            # 閘門／D3 判定已改用 closed_daily_last 排除未收 K 棒（見 _compute_sentinels），
-            # 但 find_bear_low 吃的 closes 仍含當日未收那根（只會把 c2 歸零、偏保守）。
+            # 閘門／D3 判定、低點與天數都只看收完的日線（見 _compute_sentinels）。
             # 畫面與 LINE 哨兵不一致時以 LINE 哨兵為準（2026-11-20 余力 D 紅隊 D1 No.10）。
             r = self._session().get(
                 f"{self.fapi_url}/klines",
@@ -409,7 +408,7 @@ class BitcoinMonitor:
         self._sentinel_cache = None
         if not self.is_btc:
             return
-        from core.leverage_window import gate_status, d3_status, find_bear_low
+        from core.leverage_window import gate_status, d3_status
         from core.season_forecast import (analyze_market_state, HALVING_DATES,
                                           _utcnow_naive)
         from config import LEVERAGE_AHR999_MAX, LEVERAGE_MIN_DAYS_FROM_ATH
@@ -417,7 +416,7 @@ class BitcoinMonitor:
         if df is None or len(df) < 200 or "AHR999" not in df.columns:
             return
         # 閘門與 D3 判定口徑＝收完的日線（與 LINE 哨兵同源，2026-11-20 余力 D 紅隊 D1 No.1／No.2）
-        from core.sentinel_board import closed_daily_last
+        from core.sentinel_board import closed_daily_last, since_ath_fields
         ahr, _ = closed_daily_last(df, "AHR999")
         judge_close, _ = closed_daily_last(df, "close")
         if ahr is None or judge_close is None:
@@ -437,20 +436,15 @@ class BitcoinMonitor:
         ath_dt = ms.get("cycle_ath_date")
         if not cycle_ath or ath_dt is None:
             return
-        ath_naive = ath_dt.replace(tzinfo=None)
-        dath = (now - ath_naive).days
-        idx_naive = df.index.tz_localize(None) if df.index.tz is not None else df.index
-        ath_pos = int(idx_naive.searchsorted(ath_naive))
-        # 低點門檻（自 ATH 跌逾 30%）由 core.leverage_window 統一，勿在此重寫
-        lo_val, lo_pos = find_bear_low(closes, float(cycle_ath), ath_pos)
-        if lo_val is None:
+        # 低點與天數由 since_ath_fields 統一算（與 LINE 哨兵同一份、只看收完的日線），勿在此重寫
+        since = since_ath_fields(df, float(cycle_ath), ath_dt)
+        dath = since["days_since_ath"]
+        if since["bear_low_since_ath"] is None:
             d3 = {"ok": None}
         else:
-            # 距低點天數用**日曆天**（與 LINE 哨兵同基準）——K 棒位移會在日線缺日時分歧
-            lo_naive = idx_naive[lo_pos].to_pydatetime().replace(tzinfo=None)
             # cycle_ath 必傳：沒有它就等於少掉 c3「仍在熊市」閘門（2026-08-25 新增）
-            d3 = d3_status(judge_close, lo_val,
-                           str(idx_naive[lo_pos])[:10], (now - lo_naive).days,
+            d3 = d3_status(judge_close, since["bear_low_since_ath"],
+                           since["bear_low_date"], since["days_since_bear_low"],
                            cycle_ath=float(cycle_ath))
         self._sentinel_cache = (
             gate_status(float(ahr), dath,

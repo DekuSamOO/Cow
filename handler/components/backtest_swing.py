@@ -12,7 +12,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from strategy.swing import run_swing_strategy_backtest
 from config import DEFAULT_INITIAL_CAPITAL
-from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
+from handler.components._utils import df_to_csv_bytes, show_open_trade_note, stop_if_no_indicators
+
+MIN_TRADES = 3      # 參數最佳化：交易不足這個次數的組合不列入（單筆獲利的勝率 100% 沒有意義）
+
+
+def top_params(results, sort_col, n=10) -> pd.DataFrame:
+    df = pd.DataFrame(results)
+    return df[df["交易次數"] >= MIN_TRADES].sort_values(sort_col, ascending=False).head(n)
 
 
 def render(btc):
@@ -106,6 +113,7 @@ def render(btc):
                     s2.metric("Sharpe Ratio", f"{stats['sharpe']:.2f}")
                     s3.metric("平均獲利", f"{stats['avg_profit']:+.2f}%", delta_color="normal")
                     s4.metric("平均虧損", f"{stats['avg_loss']:+.2f}%", delta_color="inverse")
+                    show_open_trade_note(stats)
 
                     mask   = (btc.index >= pd.Timestamp(start_d)) & (btc.index <= pd.Timestamp(end_d))
                     sub_df = btc.loc[mask]
@@ -192,7 +200,7 @@ def render(btc):
                             "交易次數": ntrades,
                         }
                         results.append(row)
-                        if target_val > best_metric_val and ntrades >= 3:
+                        if target_val > best_metric_val and ntrades >= MIN_TRADES:
                             best_metric_val = target_val
                             best_params = row
                         completed_count[0] += 1
@@ -208,10 +216,9 @@ def render(btc):
                     bp_cols[2].metric("最佳防守線",    f"{best_params['防守線']}")
                     bp_cols[3].metric("勝率 / ROI",  f"{best_params['勝率(%)']}% / {best_params['總報酬ROI(%)']:+.1f}%")
                 else:
-                    st.warning("⚠️ 在所有參數組合中，交易次數均不足 3 次，無法評估。請調整日期範圍。")
+                    st.warning(f"⚠️ 在所有參數組合中，交易次數均不足 {MIN_TRADES} 次，無法評估。請調整日期範圍。")
 
-                results_df = pd.DataFrame(results)
                 sort_col   = "勝率(%)" if "勝率" in opt_metric else "總報酬ROI(%)"
-                results_df = results_df.sort_values(sort_col, ascending=False).head(10)
-                with st.expander("📊 Top 10 參數組合結果", expanded=True):
+                results_df = top_params(results, sort_col)
+                with st.expander(f"📊 Top 10 參數組合結果（交易至少 {MIN_TRADES} 次）", expanded=True):
                     st.dataframe(results_df, use_container_width=True, hide_index=True)

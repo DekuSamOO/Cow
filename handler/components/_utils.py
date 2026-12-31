@@ -11,6 +11,12 @@ def df_to_csv_bytes(df: pd.DataFrame) -> bytes:
     return buffer.getvalue().encode('utf-8-sig')
 
 
+def show_open_trade_note(stats: dict) -> None:
+    pnl = stats.get("open_pnl_pct")
+    if pnl is not None:
+        st.caption(f"勝率與平均損益含 1 筆期末還沒平倉的交易，以期末收盤扣出場成本計（{pnl:+.2f}%）；最終資產未扣這筆出場成本。")
+
+
 def stop_if_no_indicators(btc: pd.DataFrame, effect: str = "本頁暫停顯示與判斷", extra: tuple = ()) -> bool:
     """技術指標整組算失敗時（app.py 只記警告、不中止）顯示提示並回 True，呼叫端直接 return。
 

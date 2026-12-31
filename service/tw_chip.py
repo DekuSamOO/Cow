@@ -531,6 +531,17 @@ def _latest_published(d: datetime.date, lookback: int):
     return None
 
 
+def _file_seen(source: str, as_of: str, found, listed) -> bool:
+    """as_of 那天，這個來源的市場檔有沒有抓到內容。只看快取、不再打網路。"""
+    if listed:
+        return True              # 三個上市檔都有內容才會走到 listed
+    if not found:
+        return False
+    ep = _TPEX_FILES[("valuation", "margin", "institutional").index(source)][0]
+    hit = _cache.get((_TPEX, ep, _tpex_date(as_of)))
+    return bool(hit and hit[1])
+
+
 def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 15) -> dict:
     """
     一次取齊四源（每源獨立 best-effort，抓不到的為 None）。回傳
@@ -541,6 +552,7 @@ def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 15) -> dict
     跳過週末/未公布日），三個日檔（融資/法人/估值）對齊同一 as_of 日。TDCC 為週資料另解。
     lookback 15 天：春節休市可到 10 天以上，開紅盤當天要找得到封關日。
     上櫃股：TWSE 已出、TPEx 還沒出的時段，三檔改用前一個交易日（仍對齊同一天）。
+    另回 missing＝「檔案沒抓到」而為 None 的資料源；檔案有抓到、只是這檔不在裡面（例：ETF 沒有估值）不算。
     """
     # 探「最近三日檔（估值+融資+法人）都已公布」的交易日 → 再抓三源（探測時已快取，無重抓）。
     # 為何要三檔齊備：三檔公布時間不同步（實測今日 BWIBBU/T86 已出但 MI_MARGN 未出），
@@ -569,7 +581,11 @@ def get_chip_bundle(symbol: str, date_yyyymmdd: str, lookback: int = 15) -> dict
         older = _daily(prev) if prev else {}
         if _n(older) > _n(daily):
             as_of, daily = prev, older
-    return {**daily, "tdcc": get_tdcc(symbol), "as_of": as_of}
+    tdcc = get_tdcc(symbol)
+    missing = [k for k, v in daily.items() if v is None and not _file_seen(k, as_of, found, listed)]
+    if tdcc is None:
+        missing.append("tdcc")
+    return {**daily, "tdcc": tdcc, "as_of": as_of, "missing": missing}
 
 
 # ── 大盤（上市）融資維持率：watcher 台股面板「僅顯示、不計分」 ─────────────────────

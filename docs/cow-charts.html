@@ -673,6 +673,27 @@ function layerAvailable(info,id){
   if(id==="funding"||id==="oi")return info.kind==="crypto";
   return false;
 }
+/* 這個標的實際畫得出來的圖層。勾選狀態跨標的保留，但不適用的不可畫、也不可影響右軸 */
+function usableLayers(info,layers){
+  var out={};
+  LAYERS.forEach(function(l){out[l.id]=!!layers[l.id]&&layerAvailable(info,l.id);});
+  return out;
+}
+function presetFrom(p,firstDate,lastDate){
+  if(p==="all")return firstDate;
+  var days={"1M":31,"3M":92,"6M":183,"1Y":366}[p]||92;
+  var d=new Date(Date.parse(lastDate+"T00:00:00Z")-(days-1)*86400000);
+  var s=d.toISOString().slice(0,10);
+  return s<firstDate?firstDate:s;
+}
+/* 日期範圍：快捷鈕（1M／3M…）一律以這個標的的最後一天重算，否則從台股切到加密時會停在週五；
+   自訂日期照使用者選的，只有超出資料範圍才改 */
+function fitRange(range,firstDate,lastDate){
+  var custom=range.preset==="custom",from=range.from,to=range.to;
+  if(!custom||!from||from<firstDate||from>lastDate)from=presetFrom(range.preset,firstDate,lastDate);
+  if(!custom||!to||to>lastDate||to<firstDate)to=lastDate;
+  return {preset:range.preset,from:from,to:to};
+}
 /* 第 i 根該用哪一天的籌碼。盤後法人先出、融資與估值晚幾小時：沒到齊就整組退到三種都已公布的
    那天（最多 7 天），規則同 service/tw_chip.py::get_chip_bundle。已到齊的日子一律用當天。 */
 function chipAsOf(data,i){
@@ -870,17 +891,7 @@ function renderMain(info,data,ind,onDay){
   if(!state.layers)state.layers={k:true,vol:true,atr:true,high:true,low:true,
     foreign:false,trust:false,fin:false,short:false,funding:false,oi:false};
   if(!state.range)state.range={preset:"3M",from:null,to:null};
-  function presetFrom(p){
-    if(p==="all")return firstDate;
-    var days={"1M":31,"3M":92,"6M":183,"1Y":366}[p]||92;
-    var d=new Date(Date.parse(lastDate+"T00:00:00Z")-(days-1)*86400000);
-    var s=d.toISOString().slice(0,10);
-    return s<firstDate?firstDate:s;
-  }
-  if(!state.range.from||state.range.from<firstDate||state.range.from>lastDate)
-    state.range.from=presetFrom(state.range.preset);
-  if(!state.range.to||state.range.to>lastDate||state.range.to<firstDate)
-    state.range.to=lastDate;
+  state.range=fitRange(state.range,firstDate,lastDate);
   var checks=LAYERS.map(function(l){
     var ok=layerAvailable(info,l.id);
     return '<label class="layer'+(ok?"":" off")+'"><input type="checkbox" data-layer="'+l.id+'"'+
@@ -938,7 +949,7 @@ function renderMain(info,data,ind,onDay){
   };
   function draw(hover){
     var v=view();
-    drawMain(cv,model,v,state.layers,hover==null?null:hover,pin==null?null:pin-v.from);
+    drawMain(cv,model,v,usableLayers(info,state.layers),hover==null?null:hover,pin==null?null:pin-v.from);
     var n=v.to-v.from+1;
     body.querySelector("#mainNote").textContent=
       "顯示 "+bars[v.from].date+" ~ "+bars[v.to].date+"（"+n+" 根日K），所有序列同一張圖疊加；"+
@@ -982,8 +993,7 @@ function renderMain(info,data,ind,onDay){
   body.querySelectorAll("[data-preset]").forEach(function(btn){
     btn.addEventListener("click",function(){
       state.range.preset=btn.getAttribute("data-preset");
-      state.range.from=presetFrom(state.range.preset);
-      state.range.to=lastDate;
+      state.range=fitRange(state.range,firstDate,lastDate);
       body.querySelector("#rangeFrom").value=state.range.from;
       body.querySelector("#rangeTo").value=state.range.to;
       body.querySelectorAll("[data-preset]").forEach(function(b){

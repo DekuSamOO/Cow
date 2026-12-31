@@ -87,7 +87,8 @@ def _merge_chip(prev, prev_dates, new, today):
     `get_chip_bundle` 四源各自吞例外，常見的是「證交所逾時（三個日檔全空）、集保有值」：
     整包覆寫會把好的融資／法人／估值洗成空，面板當 0 分。回傳 (bundle, dates, carried)：
     dates＝{來源: 資料日 YYYYMMDD}（集保記抓到的那天），下一輪當 prev_dates 傳回；
-    carried＝這輪沿用舊值的 [(來源, 資料日)]。沒有沿用時 bundle 就是原本的 new。"""
+    carried＝這輪沿用舊值的 [(來源, 資料日)]。沒有沿用時 bundle 就是原本的 new
+    （三個日檔全空時例外：as_of 改 None，不可把「今天」當成資料日）。"""
     dates, carried, old_vals = {}, [], {}
     for k in _CHIP_SOURCES:
         if new.get(k) is not None:
@@ -100,15 +101,13 @@ def _merge_chip(prev, prev_dates, new, today):
             continue
         old_vals[k], dates[k] = old, d
         carried.append((k, d))
-    if not carried:
+    # 三個日檔都不是新的 → as_of 不可寫成本輪的日期（全失敗時 get_chip_bundle 會回傳入的「今天」）
+    no_daily = all(new.get(k) is None for k in _CHIP_SOURCES if k != "tdcc")
+    if not carried and not no_daily:
         return new, dates, carried
     out = {**new, **old_vals}
-    # 三個日檔都不是新的 → as_of 不可寫成本輪的日期（全失敗時 get_chip_bundle 會回傳入的「今天」）
-    daily = [k for k in _CHIP_SOURCES if k != "tdcc"]
-    if not any(new.get(k) is not None for k in daily):
-        old_days = [d for k, d in carried if k != "tdcc"]
-        if old_days:
-            out["as_of"] = max(old_days)
+    if no_daily:
+        out["as_of"] = max((d for k, d in carried if k != "tdcc"), default=None)
     return out, dates, carried
 
 
@@ -203,6 +202,7 @@ class UniversalMonitor:
         self._chip = None           # 台股籌碼/估值（每小時隨日線刷新一次）
         self._chip_dates = {}       # 各籌碼來源的資料日（單一來源抓不到時沿用上一輪要用，見 _merge_chip）
         self._chip_err = None       # 最近一次籌碼刷新的失敗原因（成功即清；見 _refresh_chip）
+        self._chip_lost = []        # 本輪沒抓到、也沒有舊值可用的來源（該維度當無資料）
         self._next_chip_retry_at = 0.0  # 籌碼失敗後的下次重試時刻（成功即歸零；見 _fetch 末段）
         self._mmr = None            # 大盤融資維持率（僅顯示不計分；抓不到沿用上一輪）
         self._bg_ts = 0.0           # 背景標的觸價巡檢的上次執行時刻（見 BG_QUOTE_SEC）
@@ -360,17 +360,22 @@ class UniversalMonitor:
             self._chip, self._chip_dates, carried = _merge_chip(
                 self._chip, self._chip_dates, bundle, self._today())
             self._shares_out = get_shares_outstanding(self.display)
-            # 部分來源沿用舊值也標註、也走短週期重試，直到補齊
-            self._chip_err = ("、".join(f"{_CHIP_ZH[k]}用 {d[4:6]}-{d[6:]} 的" for k, d in carried)
-                              or None)
-            self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC if carried else 0.0
+            # 部分來源沿用舊值、或沒抓到又沒舊值可用（剛開啟時）→ 都標註、都走短週期重試，直到補齊
+            have_old = {k for k, _ in carried}
+            self._chip_lost = [k for k in bundle.get("missing") or () if k not in have_old]
+            notes = [f"{_CHIP_ZH[k]}用 {d[4:6]}-{d[6:]} 的" for k, d in carried]
+            notes += [f"{_CHIP_ZH[k]}沒抓到" for k in self._chip_lost]
+            self._chip_err = "、".join(notes) or None
+            self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC if notes else 0.0
         except Exception as e:      # noqa: BLE001 — 籌碼源故障不得中斷監控（見 docstring）
+            self._chip_lost = []
             self._chip_err = str(e)[:70]
             self._next_chip_retry_at = time.time() + self.CHIP_RETRY_SEC
         # 大盤維持率與個股籌碼分開吸收例外：它多打兩個官方檔，失敗不該連累籌碼面板
         if self._chip:
             try:
-                self._mmr = get_market_margin_ratio(self._chip["as_of"]) or self._mmr
+                self._mmr = get_market_margin_ratio(
+                    self._chip["as_of"] or df.index[-1].strftime("%Y%m%d")) or self._mmr
             except Exception:       # noqa: BLE001 — 僅顯示用，失敗沿用上一輪
                 pass
 
@@ -543,7 +548,7 @@ class UniversalMonitor:
             # 抄底分數不進 composite（2026-12-25 撤下：四維總分 AUC 0.486），
             # 台股因此不會再出現回踩加倉／左側佈局這類「因為便宜」的建議。
             ct_comp, comp_rows, act = _composite_panel(trend[0], high[0])
-            note = [f"  籌碼資料截至 {self._chip.get('as_of', '—')}（TWSE EOD；今日未收/連假自動取最近交易日）",
+            note = [f"  籌碼資料截至 {self._chip.get('as_of') or '—'}（TWSE EOD；今日未收/連假自動取最近交易日）",
                     "  ⚠ 台股逃頂 v0.5〔2026-07-02 全市場 swing 回測拍板〕：靠估值(PE/PB絕對",
                     "     AUC~0.63)+量能見頂(0.648)；已移除逃頂結構(0.483)。",
                     "     抄底分數已撤下（2026-12-25）：重驗總分 AUC 0.486，與亂猜無異。",
@@ -553,7 +558,9 @@ class UniversalMonitor:
             note.insert(1, _mmr_line(self._mmr))
             if self._chip_err:
                 # 籌碼源本輪失敗但手上有舊 EOD 檔 → 續用並如實標註（上方 as_of 就是它的日期）
-                note.insert(1, f"  ⚠ 本輪籌碼刷新失敗（{self._chip_err}），沿用上表日期資料；{self.CHIP_RETRY_SEC // 60} 分鐘內自動再試")
+                # 沒有舊值可用的來源那一維是 0 分，不是「沒訊號」，不可寫成沿用
+                how = "沒抓到的維度暫以 0 分計" if self._chip_lost else "沿用上表日期資料"
+                note.insert(1, f"  ⚠ 本輪籌碼刷新失敗（{self._chip_err}），{how}；{self.CHIP_RETRY_SEC // 60} 分鐘內自動再試")
         else:
             # C1（2026-07-04 拍板，2026-07-06 落地）：美股/其他非台股標的的逃頂/抄底通用軸
             # 面板已撤下（曾以 relative_high_us/relative_low_us 純 OHLCV 實作，2026-07-02

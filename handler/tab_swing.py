@@ -21,7 +21,7 @@ from plotly.subplots import make_subplots
 import pandas as pd
 import numpy as np
 
-from core.swing_signals import FUNDING_ENTRY_MAX_8H, resonance_advice
+from core.swing_signals import FUNDING_ENTRY_MAX_8H, compute_exit_mask, resonance_advice
 from handler.components._utils import stop_if_no_indicators
 
 # 共通卡片樣式設定
@@ -72,7 +72,8 @@ def _build_swing_chart(btc: pd.DataFrame, curr: pd.Series, exit_ma_key: str) -> 
         (df['close'] > df['SMA_200']) &
         (df['RSI_14'] > 50) &
         (dist_pct >= 0) & 
-        macd_cond & adx_cond
+        macd_cond & adx_cond &
+        ~compute_exit_mask(df, exit_ma=exit_ma_key)      # 已跌破防守線的日子不標成進場帶
     )
 
     fig = make_subplots(

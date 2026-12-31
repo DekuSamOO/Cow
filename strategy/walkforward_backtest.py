@@ -185,10 +185,12 @@ class WalkForwardBacktester:
             rsi_min=rsi_min,
             adx_min=adx_min
         ).values
+        # 已跌破防守線就不進場（同 swing.py 與即時頁）
+        is_exit_arr = compute_exit_mask(bt_df, exit_ma=exit_ma).values
+        entry_signal = entry_signal & ~is_exit_arr
         entry_signal_shifted = np.concatenate([[False], entry_signal[:-1]])  # shift(1)
 
         # 簡化模式出場訊號：對齊 swing.py — 以「昨日收盤 < 防守線」觸發，今日開盤執行
-        is_exit_arr = compute_exit_mask(bt_df, exit_ma=exit_ma).values
         exit_signal_shifted = np.concatenate([[False], is_exit_arr[:-1]])  # shift(1)
 
         # 迴圈前預解析，避免每日重複字串比對

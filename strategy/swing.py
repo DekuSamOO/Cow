@@ -45,6 +45,27 @@ def calculate_max_drawdown(equity_curve):
     return drawdowns.min() * 100
 
 
+def _trade_stats(trades, open_pnl_pct=None):
+    """逐筆統計，回 (交易筆數, stats)。trades＝買賣紀錄；open_pnl_pct＝期末還沒平倉那筆的損益 %。
+
+    期末未平倉的那筆以期末收盤（扣出場成本）計入勝率與平均損益，口徑同 walkforward_backtest。
+    2026-12-31 前只算已賣出的：筆數含它、勝率卻不含，用「最高勝率」找參數會選到套牢的那組。
+    """
+    pnl = [t["PnL%"] for t in trades if t["Type"] == "Sell"]
+    if open_pnl_pct is not None:
+        pnl.append(open_pnl_pct)
+    stats = {'win_rate': 0.0, 'sharpe': 0.0, 'avg_profit': 0.0, 'avg_loss': 0.0,
+             'open_pnl_pct': open_pnl_pct}
+    if pnl:
+        pnl_arr = np.array(pnl, dtype=float)
+        winners = pnl_arr[pnl_arr > 0]
+        losers  = pnl_arr[pnl_arr <= 0]
+        stats['win_rate']   = len(winners) / len(pnl_arr) * 100
+        stats['avg_profit'] = float(winners.mean()) if len(winners) > 0 else 0.0
+        stats['avg_loss']   = float(losers.mean())  if len(losers)  > 0 else 0.0
+    return len(pnl), stats
+
+
 def run_swing_strategy_backtest(
     df,
     start_date,
@@ -106,6 +127,8 @@ def run_swing_strategy_backtest(
     )
     
     is_exit = compute_exit_mask(bt_df, exit_ma=exit_ma)
+    # 已跌破防守線就不進場（即時頁同樣擋下），否則隔天買、再隔天就停損賣出
+    is_entry = is_entry & ~is_exit
 
     # ──────────────────────────────────────────────────────────────
     # 第二段：狀態機迭代「訊號觸發點」（不是逐行，只迭代轉換）
@@ -198,23 +221,10 @@ def run_swing_strategy_backtest(
     # ──────────────────────────────────────────────────────────────
     # 進階統計（向量化計算）
     # ──────────────────────────────────────────────────────────────
-    stats = {'win_rate': 0.0, 'sharpe': 0.0, 'avg_profit': 0.0, 'avg_loss': 0.0}
-    trade_count = 0
-
-    if not trades_df.empty:
-        trade_count = int((trades_df['Type'] == 'Buy').sum())
-
-        if 'PnL%' in trades_df.columns:
-            sell_trades = trades_df[trades_df['Type'] == 'Sell'].dropna(subset=['PnL%'])
-            if not sell_trades.empty:
-                pnl_arr = sell_trades['PnL%'].values  # NumPy array
-
-                winners   = pnl_arr[pnl_arr > 0]
-                losers    = pnl_arr[pnl_arr <= 0]
-
-                stats['win_rate']   = len(winners) / len(pnl_arr) * 100
-                stats['avg_profit'] = float(winners.mean()) if len(winners) > 0 else 0.0
-                stats['avg_loss']   = float(losers.mean())  if len(losers) > 0  else 0.0
+    open_pnl_pct = None
+    if state == "INVESTED":
+        open_pnl_pct = (last_close * (1.0 - fee_rate - slippage_rate) / entry_price - 1) * 100
+    trade_count, stats = _trade_stats(trades, open_pnl_pct)
 
     # 日頻 Sharpe（從 equity_daily 日線市值曲線計算，比逐筆交易報酬更準確）
     if equity_daily:
@@ -419,20 +429,10 @@ def run_multitf_backtest(
     equity_curve  = np.array([initial_capital] + list(equity_ts.values()), dtype=float)
     mdd           = calculate_max_drawdown(equity_curve)
 
-    stats = {'win_rate': 0.0, 'sharpe': 0.0, 'avg_profit': 0.0, 'avg_loss': 0.0}
-    trade_count = 0
-
-    if not trades_df.empty:   # 只有一筆未平倉時沒有 PnL% 欄，筆數仍要算
-        trade_count = int((trades_df['Type'] == 'Buy').sum())
-    if not trades_df.empty and 'PnL%' in trades_df.columns:
-        sell_trades = trades_df[trades_df['Type'] == 'Sell'].dropna(subset=['PnL%'])
-        if not sell_trades.empty:
-            pnl_arr = sell_trades['PnL%'].values
-            winners = pnl_arr[pnl_arr > 0]
-            losers  = pnl_arr[pnl_arr <= 0]
-            stats['win_rate']   = len(winners) / len(pnl_arr) * 100
-            stats['avg_profit'] = float(winners.mean()) if len(winners) > 0 else 0.0
-            stats['avg_loss']   = float(losers.mean())  if len(losers)  > 0 else 0.0
+    open_pnl_pct = None
+    if state == "INVESTED":
+        open_pnl_pct = (last_close * (1.0 - fee_rate - slippage_rate) / entry_price - 1) * 100
+    trade_count, stats = _trade_stats(trades, open_pnl_pct)
 
     # 15m 頻率 Sharpe（用 equity_ts 時序計算，每 15 分鐘一個數據點）
     if equity_ts:

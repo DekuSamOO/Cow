@@ -174,7 +174,7 @@ def test_multitf_counts_single_open_trade():
     bars = pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1.0}, index=idx)
     trades, _, roi, n, _, stats = run_multitf_backtest(daily, bars, days[0], days[-1], rsi_min_15m=40)
     assert list(trades["Type"]) == ["Buy"] and roi > 0
-    assert n == 1 and stats["win_rate"] == 0.0
+    assert n == 1 and stats["win_rate"] == 100.0 and stats["open_pnl_pct"] > 0   # 2026-12-31 起未平倉也計入勝率
 
 
 # ── B4 No.10／11 Walk-Forward 標籤與說明 ───────────────────────────────

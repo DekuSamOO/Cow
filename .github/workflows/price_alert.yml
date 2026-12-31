@@ -128,6 +128,7 @@ jobs:
 
       # 無論是否觸發警報，都上傳最新狀態（保留 90 天，見下方 retention-days）
       - name: Upload alert state
+        id: upload_state
         # 還原失敗那場是空 state，不可上傳（否則成為最新 artifact，下一場以空狀態接續）
         # always()：腳本中途丟例外也上傳已存檔的狀態（D2 No.3）；還原失敗那場例外
         if: always() && env.STATE_RESTORE_FAILED != '1'
@@ -148,8 +149,15 @@ jobs:
       # 這一步在上傳**之後**才判失敗 → GitHub 寄失敗信、下面 Alert on failure 試推一次。
       # 失敗那則 state 未前進，下一小時重送。
       - name: Fail if any LINE push failed
+        env:
+          UPLOAD_OUTCOME: ${{ steps.upload_state.outcome }}
         run: |
           rc=0
+          # 上傳失敗＝下一場會接到舊狀態、把「只推一次」的指示再推一次，不可顯示綠燈
+          if [ "$UPLOAD_OUTCOME" = "failure" ]; then
+            echo "狀態檔上傳失敗：下一場可能重複推播"
+            rc=1
+          fi
           if [ "$STATE_RESTORE_FAILED" = "1" ]; then
             echo "本場 state 還原失敗（已跳過上傳）"
             rc=1

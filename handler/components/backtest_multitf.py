@@ -11,7 +11,7 @@ from datetime import timedelta
 from strategy.swing import run_multitf_backtest
 from service.local_db_reader import read_btc_15m, has_local_data
 from config import DEFAULT_INITIAL_CAPITAL
-from handler.components._utils import df_to_csv_bytes, stop_if_no_indicators
+from handler.components._utils import df_to_csv_bytes, show_open_trade_note, stop_if_no_indicators
 
 
 def render(btc):
@@ -116,6 +116,7 @@ def render(btc):
         s2.metric("Sharpe (年化)", f"{mt_stats.get('sharpe', 0):.2f}")
         s3.metric("平均獲利", f"{mt_stats.get('avg_profit', 0):+.2f}%", delta_color="normal")
         s4.metric("平均虧損", f"{mt_stats.get('avg_loss', 0):+.2f}%", delta_color="inverse")
+        show_open_trade_note(mt_stats)
 
         if not mt_trades.empty:
             mask   = (btc.index >= pd.Timestamp(mt_start)) & (btc.index <= pd.Timestamp(mt_end))

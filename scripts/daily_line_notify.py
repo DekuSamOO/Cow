@@ -260,30 +260,17 @@ def get_decision_data():
                 summary["cycle_ath"] = cycle_ath
                 if cycle_ath_dt:
                     summary["cycle_ath_date"] = cycle_ath_dt.strftime("%Y-%m-%d")
-                    # 升槓桿哨兵用：距 ATH 天數（第二道閘門）
-                    _ath_naive = cycle_ath_dt.replace(tzinfo=None)
-                    # 一律 UTC：ATH 日期是 UTC 日線；本機（台北）跑 datetime.now() 會多算一天
-                    # （2026-11-20，余力 D 紅隊 D1 No.6；雲端 Actions 本來就是 UTC）
-                    summary["days_since_ath"] = (_utc_now_naive() - _ath_naive).days
+                    # 哨兵用：距 ATH 天數（升槓桿第二道閘門）、本波最低收盤與距低天數（D3、網格下限）。
+                    # 只看收完的日線，天數也以那一天為準（2026-12-31，見 since_ath_fields）。
+                    try:
+                        from core.sentinel_board import since_ath_fields
+                        summary.update({k: v for k, v in since_ath_fields(
+                            btc_df, cycle_ath, cycle_ath_dt).items() if v is not None})
+                    except Exception as e:
+                        # 缺值時哨兵會走「資料缺值」告警，不阻斷主推播
+                        print(f"X 距 ATH 天數與本波低點算不出來：{e}")
                 if cycle_ath > 0:
                     summary["from_high_pct"] = (current_price - cycle_ath) / cycle_ath * 100
-                    # 熊底確認哨兵 D3 用：自 ATH 之後、且「已跌逾 30%」之後的最低收盤。
-                    # 跌幅門檻由 core.leverage_window 統一（BTC_WATCH 走同一個函式），勿在此重寫。
-                    try:
-                        from core.leverage_window import find_bear_low
-                        _after = btc_df[btc_df.index >= _ath_naive] if cycle_ath_dt else None
-                        if _after is not None and len(_after):
-                            _lo_v, _lo_p = find_bear_low(_after["close"].values, cycle_ath)
-                            if _lo_v is not None:
-                                _lo_i = _after.index[_lo_p]
-                                summary["bear_low_since_ath"] = _lo_v
-                                summary["bear_low_date"] = str(_lo_i)[:10]
-                                # 距低點天數以日曆天計：cron 執行時當日 K 棒可能還沒收，
-                                # 用 K 棒位移會少算一天（BTC_WATCH 手上是完整日線，故用位移）。
-                                summary["days_since_bear_low"] = (
-                                    _utc_now_naive() - _lo_i.to_pydatetime().replace(tzinfo=None)).days
-                    except Exception:
-                        pass   # 顯示/提醒用，取不到就讓 D3 哨兵自己 skip，不阻斷主推播
 
             # ── 最低價綜合評估（單一真實來源 core/bottom_floors，dashboard 共用）──
             now_utc = datetime.now(timezone.utc)
@@ -558,6 +545,8 @@ class LineSendError(RuntimeError):
 # 不直接 sys.exit(1)：腳本步驟一失敗，後面的 Upload state 會被跳過，同場其他已成功推送的
 # 「只推一次」旗標就不會上傳 → 下一場重複推播（2026-11-20 使用者拍板甲案）。
 _LINE_SEND_FAILURES: list = []
+# 這幾種推播「有沒有觸發」本身就是私密的：失敗紀錄會印在公開的 Actions log，標題要換掉
+_PRIVATE_TITLES = ("[網格破頂檢查點]", "[熊市結束網格]")
 LINE_SEND_FAILURE_MARKER = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "line_send_failures.txt")
 
@@ -597,6 +586,8 @@ def send_line_message(flex_payload) -> bool:
     if _send_line_message([flex_payload]):
         return True
     alt = flex_payload.get("altText") or str(flex_payload.get("text", ""))[:40]
+    if alt.startswith(_PRIVATE_TITLES):
+        alt = "私密推播（標題不印在公開紀錄）"
     _LINE_SEND_FAILURES.append(alt.split("\n")[0] or flex_payload.get("type", "?"))
     raise LineSendError(f"LINE 推送失敗（payload type={flex_payload.get('type')}）")
 
@@ -754,25 +745,53 @@ def _state_artifact_age_hours():
     return (datetime.now(timezone.utc) - t).total_seconds() / 3600.0
 
 
-def _state_chain_broken(label: str, dry_run: bool = False) -> bool:
+def _stale_state_age():
+    """還原到的狀態太舊（可能是舊快照）→ 回小時數；不算太舊、第一次跑、或已由人工確認 → None。"""
+    if (os.getenv("STATE_ACCEPT_STALE") or "").strip().lower() == "true":
+        return None     # 手動執行時勾了 accept_stale_state：使用者確認過這份狀態可以接著用
+    age = _state_artifact_age_hours()
+    if age is None or age <= STATE_STALE_HOURS:
+        return None
+    # 空 state＝第一次跑或 artifact 全過期，沒有「旗標被抹掉」的風險，照常放行。
+    return age if _load_escape_state() else None
+
+
+def check_state_chain_at_start() -> bool:
+    """開場先驗狀態鏈（要在任何存檔之前）。太舊 → 告警，並叫 workflow 不要上傳這份狀態。
+
+    2026-12-31：原本只有哨兵要推播時才驗，而且那場照樣把舊狀態存檔上傳，變成「剛剛產生」的
+    artifact，下一場年齡只有 4 小時就放行，擋不到第二場。沒有哨兵要推的場次更是連告警都沒有。
+    不上傳之後：若是 GitHub 回傳了舊快照，下一場會自己拿到正確的那份；若真的停擺超過門檻，
+    要人工確認後手動跑一次並勾 accept_stale_state，才會恢復。
+    """
+    if _stale_state_age() is None:
+        return False
+    _state_chain_broken("開場檢查")
+    env_file = os.getenv("GITHUB_ENV")
+    if env_file:
+        with open(env_file, "a", encoding="utf-8") as f:
+            f.write("STATE_CHAIN_BROKEN=1\n")
+    return True
+
+
+def _state_chain_broken(label: str, dry_run: bool = False, private: bool = False) -> bool:
     """
     還原到的狀態太舊 → 回 True，呼叫端必須**放棄本場的「只推一次」推播**。
 
     順帶推一則告警：靜默才是這次真正的傷害來源（旗標消失沒人知道，於是重推建倉）。
-    去重旗標寫在**當下這份（舊的）state** 裡，所以「每次還原到同一份舊 artifact」
-    的情況下仍會重複提醒——那是刻意的：鏈還斷著就該一直吵。
+    去重旗標寫在本場的 state，而斷鏈那場不上傳，所以下一場還斷著會再提醒——刻意的。
+    private=True：走到這裡就代表有觸發，公開的執行紀錄不印是哪一個哨兵。
     """
+    if private and os.getenv("GITHUB_ACTIONS"):
+        label = "哨兵"
     # 2026-11-20（余力 D 紅隊 D2 No.2）：「artifact 存在但這場下載失敗」workflow 會設
     # STATE_RESTORE_FAILED=1——這時是空 state，但**不是**第一次跑，旗標確實被抹掉了，必須當斷鏈。
     # （workflow 同時跳過 Upload，避免空 state 蓋掉好的 artifact；並在上傳步驟後判 job 失敗。）
     if (os.getenv("STATE_RESTORE_FAILED") or "").strip() == "1":
         why = "state artifact 存在，但這場下載失敗，哨兵是從**空狀態**開始跑的"
     else:
-        age = _state_artifact_age_hours()
-        if age is None or age <= STATE_STALE_HOURS:
-            return False
-        if not _load_escape_state():
-            # 空 state＝第一次跑或 artifact 全過期，沒有「旗標被抹掉」的風險，照常放行。
+        age = _stale_state_age()
+        if age is None:
             return False
         why = f"還原到的 state artifact 是 {age:.0f} 小時前的（門檻 {STATE_STALE_HOURS} 小時）"
     state = _load_escape_state()
@@ -788,6 +807,8 @@ def _state_chain_broken(label: str, dry_run: bool = False) -> bool:
         "狀態裡「已推播過」的旗標是缺的，照常跑會把**已經建過的批次再推一次**。",
         "",
         "該做的事：不要照舊訊息下單；去 GitHub Actions 看還原步驟印出的 artifact 時間。",
+        "若只是排程停太久、沒有漏掉的紀錄：手動執行一次 Daily LINE Notifier 並勾選 accept_stale_state 就會恢復；",
+        "沒處理的話每場都會暫停並提醒。",
         "前例：2026-09-09、09-10 兩晚就是這樣重推了套保第 1 批。",
     ]
     try:
@@ -1388,10 +1409,17 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
     """網格破頂檢查點（2026-12-01）：任一台收完日線收盤 > 區間上限 → 推一次「記下強平價」。
 
     破頂後網格是零部位、不會再賺，但保證金仍在，下一輪熊市跌破這個強平價會全損（H-2 尾端風險）。
-    每台只推一次（state grid_top_notified）；資料落後不判定。
+    每台只推一次（state grid_top_seal，封存名單）；資料落後不判定。
+    執行紀錄與狀態檔都是公開的：台數、有沒有破頂、哪一天破頂都不可看得出來
+    （對照當天收盤就推得出區間上限，2026-12-31）。
     """
     from config import load_grid_tops
     from core.leverage_window import grid_top_hits
+    from core.secret_id import open_names, seal_names
+
+    def note(msg):
+        print("OK 網格破頂檢查點：已檢查，結果不印在公開紀錄。" if os.getenv("GITHUB_ACTIONS") else msg)
+
     tops = load_grid_tops()
     if not tops:
         return
@@ -1400,14 +1428,23 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
         return   # 資料缺值告警由 D3／升槓桿哨兵負責
     state = _load_escape_state()
     # 關單後從 GRID_TOPS 刪掉的台不再算「已推過」（同名重開時會再推；2026-12-01 審查）。
-    # 不單獨存檔：只在推播成功時連同新紀錄一起寫，避開狀態鏈斷時覆寫 state。
-    _live = {t[0] for t in tops}
-    _done = [n for n in (state.get("grid_top_notified") or ()) if n in _live]
+    _live = [t[0] for t in tops]
+    _old = state.get("grid_top_notified") or ()          # 舊格式（明文台名），讀到就轉存
+    _done = sorted(set(open_names(state.get("grid_top_seal"), _live)) | {n for n in _live if n in _old})
+
+    def save(names):
+        # 每場都重寫（換鹽），看不出哪一場有變；狀態鏈斷的那場 workflow 不上傳，重寫無妨
+        state.pop("grid_top_notified", None)
+        state["grid_top_seal"] = seal_names(names)
+        _save_escape_state(state)
+
     hits = grid_top_hits(data.get("close_closed"), tops, _done)
     if not hits:
-        print(f"OK 網格破頂檢查點：{len(tops)} 台皆未破頂。")
+        note(f"OK 網格破頂檢查點：{len(tops)} 台皆未破頂。")
+        if not dry_run:
+            save(_done)
         return
-    if _state_chain_broken("網格破頂", dry_run=dry_run):
+    if _state_chain_broken("網格破頂", dry_run=dry_run, private=True):
         return
     lines = ["[網格破頂檢查點] 收完日線收盤破區間上限",
              f"收盤 ${float(data.get('close_closed')):,.0f}（{data.get('close_closed_date')}）", ""]
@@ -1421,11 +1458,10 @@ def maybe_send_grid_top_alert(data: dict, dry_run: bool = False) -> None:
     try:
         send_line_message({"type": "text", "text": "\n".join(lines)})
     except Exception as e:
-        print(f"X 網格破頂推播失敗: {e}")
+        note(f"X 網格破頂推播失敗: {e}")
         return
-    state["grid_top_notified"] = sorted(set(_done) | {h[0] for h in hits})
-    _save_escape_state(state)
-    print(f"! 網格破頂檢查點已推播：{[h[0] for h in hits]}")
+    save(set(_done) | {h[0] for h in hits})
+    note(f"! 網格破頂檢查點已推播：{[h[0] for h in hits]}")
 
 
 def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
@@ -1498,7 +1534,7 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
     try:
         send_line_message({"type": "text", "text": "\n".join(lines)})
     except Exception as e:
-        print(f"X 熊市結束網格緩衝發送失敗: {e}")
+        note(f"X 熊市結束網格緩衝發送失敗: {e}")
         return
     state[key] = True
     state[f"{key}_date"] = str(date.today())
@@ -1745,6 +1781,7 @@ if __name__ == "__main__":
     from dotenv import load_dotenv
     from service.notification.builders import build_flex_message
     load_dotenv()
+    check_state_chain_at_start()   # 要在任何存檔之前
     data = get_decision_data()
     data.update(fetch_news_digest())
     attach_score_deltas(data)  # 逃頂/抄底分數 vs 昨日 Δ，顯示於波段雷達區塊

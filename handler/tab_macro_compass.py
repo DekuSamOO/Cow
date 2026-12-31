@@ -456,6 +456,8 @@ def _render_composite_action(td, rh, rl):
         (td or {}).get('trend_score'),
         (rh or {}).get('escape_score'),
         (rl or {}).get('low_score'),
+        # 週期分數要一起傳（同 LINE、BTC_WATCH）：漏傳時「長週期深跌」不會觸發，建議倉位會不同
+        ((rl or {}).get('low_signals') or {}).get('cycle', {}).get('score'),
         notes=CRYPTO_ACTION_NOTES,
     )
     if comp is None:
