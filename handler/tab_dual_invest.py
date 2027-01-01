@@ -163,7 +163,7 @@ def _build_ladder_chart(btc: pd.DataFrame, suggestion: dict,
 
 def render(btc, realtime_data):
     st.markdown("### 💰 雙幣理財顧問 (Dual Investment)")
-    if stop_if_no_indicators(btc):
+    if stop_if_no_indicators(btc, extra=("BB_Upper", "BB_Lower"), nan_last=True):   # 梯形策略要用布林通道
         return
 
     # 與定價同一個利率來源（DeFiLlama 的 Aave USDT，帶 1 小時快取）。

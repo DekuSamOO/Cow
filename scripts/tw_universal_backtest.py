@@ -126,7 +126,9 @@ def evaluate_universal_df(
     min_triggers: int = 10,
 ) -> dict:
     """離線可測入口：無前視決策母體（vp 全日、structure 因果等距抽樣）＋波動標準化門檻＋去重 swing 輔助診斷。"""
-    work = df.sort_values(["Stock_ID", "Date"]).reset_index(drop=True).copy()
+    # 先剔除無收盤價的停牌／非交易列，再算報酬、波動率與滾動均量
+    close_src = "Close" if "Close" in df.columns else ("close" if "close" in df.columns else "price")
+    work = df[df[close_src].notna()].sort_values(["Stock_ID", "Date"]).reset_index(drop=True).copy()
     work["Date"] = pd.to_datetime(work["Date"])
     work["g_pos"] = work.groupby("Stock_ID", sort=False).cumcount()
     work["close"] = work["Close"].astype(float) if "Close" in work.columns else work["close"].astype(float)
@@ -226,7 +228,8 @@ def main():
     try:
         df = pd.read_sql_query(
             "SELECT Date, Stock_ID, High, Low, Close, Adj_Close, Volume FROM daily_quotes "
-            "WHERE Date >= ? ORDER BY Stock_ID, Date", con, params=[args.min_date])
+            "WHERE Date >= ? AND Close IS NOT NULL ORDER BY Stock_ID, Date",
+            con, params=[args.min_date])
     finally:
         con.close()
     if args.max_stocks:
@@ -279,6 +282,7 @@ def main():
     if os.path.exists(_PANEL):
         print("###### 附帶：tdcc 大戶抄底維方向確認（快取 panel，無前視母體＋波動標準化門檻）######\n")
         p = pd.read_parquet(_PANEL)
+        p = p[p["price"].notna()].copy()
         p["Date"] = pd.to_datetime(p["Date"])
         p = p.sort_values(["Stock_ID", "Date"]).reset_index(drop=True)
         p["real_low"], p["real_high"], _ = vol_event_labels(p, fwd_days=_FWD)

@@ -160,7 +160,7 @@ def send_test_message(platform: str = "all") -> dict:
     return result
 
 
-def build_defense_message(price: float, now_str: str = None) -> str:
+def build_defense_message(price: float, now_str: str = None, spot: float = None) -> str:
     """
     防守推播文案 — 由 config.DEFENSE_LADDER 動態組裝（單一真實來源，數字勿在本檔寫死）。
     抽成純函數供測試對拍（2026-07-04 C-1 修正：舊版寫死「關 2 台馬丁→強平 $37,000」
@@ -177,7 +177,8 @@ def build_defense_message(price: float, now_str: str = None) -> str:
     lines = [
         f"🛡️ BTC 跌破 ${ALERT_PRICE_LOW:,.0f}（1 BTC ROAD 防守事件）",
         "━━━━━━━━━━━━━━━━",
-        f"💰 現價: ${price:,.0f}",
+        f"💰 現價: ${price:,.0f}" if spot is None or spot == price
+        else f"💰 現價: ${spot:,.0f}｜上次檢查以來最低: ${price:,.0f}（以最低價判定）",
         "━━━━━━━━━━━━━━━━",
         "📋 防守推移表（🔴=已觸發）:",
     ]
@@ -215,6 +216,9 @@ def build_defense_reminder(price: float, elapsed_h: float, nth: int) -> str:
         where = f"仍低於防守線 ${ALERT_PRICE_LOW:,.0f}"
     elif price == ALERT_PRICE_LOW:
         where = f"正好在防守線 ${ALERT_PRICE_LOW:,.0f}"
+    elif price >= ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP:   # 現價已站回，但這段期間的最低價還沒
+        where = (f"已回升到重新武裝價 ${ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP:,.0f} 以上，"
+                 "整段都站穩後本事件才結束")
     else:   # 2026-12-27：彈回線上但事件未結束時也會提醒，不可再寫「仍低於」
         where = (f"已回升到防守線 ${ALERT_PRICE_LOW:,.0f} 之上，"
                  f"未達重新武裝價 ${ALERT_PRICE_LOW + ALERT_PRICE_REARM_GAP:,.0f}")
@@ -301,8 +305,9 @@ def _send_defense_text(text: str, kind: str = "defense") -> bool:
     return _core._send_defense_line_message([{"type": "text", "text": text}])
 
 
-def notify_defense_line(price: float, fuse_line: str = None) -> dict:
+def notify_defense_line(price: float, fuse_line: str = None, spot: float = None) -> dict:
     """
+    price 是判定用的價（可能是兩次檢查之間的最低價）；spot 是當下現價，只用在文案。
     BTC 跌至防守線（config.ALERT_PRICE_LOW = 防守第 1 階觸發價）推播 —
     1 BTC ROAD 防守事件。文案見 build_defense_message（config.DEFENSE_LADDER 單一來源）。
 
@@ -316,14 +321,14 @@ def notify_defense_line(price: float, fuse_line: str = None) -> dict:
     """
     result = {'line': False, 'telegram': False, 'burst': 0, 'format': None}
     import config as _config
-    text = build_defense_message(price)
+    text = build_defense_message(price, spot=spot)
     if fuse_line:   # PREREG 保險絲②當場讀值（2026-12-01），文字版放第二行
         _tl = text.splitlines()
         text = chr(10).join(_tl[:1] + [fuse_line] + _tl[1:])
 
     try:
         from service.notification.builders import build_defense_flex
-        flex = build_defense_flex(price, fuse_line=fuse_line)
+        flex = build_defense_flex(price, fuse_line=fuse_line, spot=spot)
         result['line'] = _core._send_defense_line_message([flex])
         result['format'] = 'flex' if result['line'] else None
     except Exception as e:  # noqa: BLE001 — 任何建構錯誤都退回文字，不讓警報斷掉

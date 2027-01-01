@@ -36,6 +36,9 @@ _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
 
 
+_OI_GROUP = ("price", "oi_btc", "oi_usd")   # 需一起更新／一起沿用的欄位
+
+
 def _load() -> dict:
     try:
         with open(_CACHE, "r", encoding="utf-8") as f:
@@ -122,7 +125,11 @@ def append_daily_snapshot(price: float = None, funding_rate: float = None,
     store = _load()
     # 同日重跑時這次沒抓到的欄位沿用當天稍早的值，不可用空值蓋掉
     prev = store.get(today) or {}
-    snap = {k: (prev.get(k) if v is None else v) for k, v in snap.items()}
+    # price / oi_btc / oi_usd 是同一組：OI 這次沒抓到而沿用舊值時，價格與 oi_usd 也一併沿用，
+    # 否則會寫出現價與 oi_usd 對不上的快照；當日沒有舊 OI 則維持逐欄補值
+    keep_oi_group = snap["oi_btc"] is None and prev.get("oi_btc") is not None
+    snap = {k: (prev.get(k) if (v is None or (keep_oi_group and k in _OI_GROUP)) else v)
+            for k, v in snap.items()}
     store[today] = snap
     _save(store)
     logger.info(f"[market_snapshot] {today} 已記錄 OI={snap['oi_btc']} BTC.D={btc_dominance}")

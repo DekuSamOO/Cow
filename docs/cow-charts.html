@@ -724,8 +724,8 @@ function panelsAt(info,data,i,ind){
 function scoreSeries(info,data){
   var bars=data.bars,n=bars.length,high=new Array(n).fill(null),low=new Array(n).fill(null);
   if(info.kind==="us")return {high:high,low:low};
-  data._panels={};
-  for(var i=Math.max(30,n-560);i<n;i++){
+  data._panels={}; /* 整段只在載入時算一次、存進 data._panels；滑鼠移動與換天（dayView）只讀快取，不重算。台股只算最近 560 根：FinMind 籌碼只抓約 800 個日曆日（約 550 個交易日），更早沒有籌碼、分數本來就畫不出來，不必白算；加密沒有這個限制（K 線約 1500 根，資費與恐懼貪婪都有歷史），從第 30 根起全算。 */
+  for(var i=(info.kind==="tw"?Math.max(30,n-560):30);i<n;i++){
     var p=panelsAt(info,data,i,indicators(bars.slice(0,i+1)));
     data._panels[i]=p;
     if(info.kind==="tw"&&!p.asOf)continue;
@@ -752,10 +752,10 @@ function buildMainModel(info,data,ind){
     fin:new Array(n).fill(null),short:new Array(n).fill(null),
     funding:new Array(n).fill(null),oi:new Array(n).fill(null)};
   if(info.kind==="tw"){
-    var fc=0,tc=0,started=false;
+    var fc=0,tc=0,fStarted=false,tStarted=false; /* 外資、投信各自判斷何時開始、各自累加：某天只有一邊有資料，另一邊不可被略過 */
     bars.forEach(function(b,i){var c=data.chipByDate[b.date];
-      if(c&&c.foreignNet!=null){started=true;fc+=c.foreignNet/1000;tc+=(c.trustNet||0)/1000;}
-      if(started){s.foreign[i]=Math.round(fc);s.trust[i]=Math.round(tc);}
+      if(c&&c.foreignNet!=null){fStarted=true;fc+=c.foreignNet/1000;} if(c&&c.trustNet!=null){tStarted=true;tc+=c.trustNet/1000;}
+      if(fStarted)s.foreign[i]=Math.round(fc); if(tStarted)s.trust[i]=Math.round(tc);
       if(c){s.fin[i]=c.finBalance;s.short[i]=c.shortBalance;}
     });
   }

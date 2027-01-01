@@ -31,7 +31,7 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
@@ -120,10 +120,30 @@ def _climber_name(con, stock_id: str):
     return (row[0], row[1]) if row else (None, None)
 
 
-def _climber_tdcc(con, stock_id: str):
-    row = con.execute("SELECT Date, major_pct, mid_pct, retail_pct FROM tdcc_holding "
-                      "WHERE Stock_ID = ? ORDER BY Date DESC LIMIT 1", [stock_id]).fetchone()
+# 集保資料距日線截止日最長容許天數（對齊線上 get_tdcc 與 tw_position_calib 口徑）
+_TDCC_MAX_AGE_DAYS = 34
+
+
+def _to_date(val) -> date:
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    if len(s) == 8 and s.isdigit():
+        s = f"{s[:4]}-{s[4:6]}-{s[6:]}"
+    return pd.Timestamp(s).date()
+
+
+def _climber_tdcc(con, stock_id: str, as_of=None):
+    row = con.execute(
+        "SELECT Date, major_pct, mid_pct, retail_pct FROM tdcc_holding "
+        "WHERE Stock_ID = ? AND major_pct > 0 ORDER BY Date DESC LIMIT 1",
+        [stock_id],
+    ).fetchone()
     if not row:
+        return None
+    if as_of is not None and abs((_to_date(as_of) - _to_date(row[0])).days) > _TDCC_MAX_AGE_DAYS:
         return None
     return {"as_of": row[0], "major_pct": row[1], "mid_pct": row[2], "retail_pct": row[3]}
 
@@ -367,7 +387,7 @@ def profile(raw_symbol: str) -> dict:
                               # 不標的話消費端無從分辨是張/股/仟股（2026-08-12 驗收）。
                               "unit": "股"},
             "margin": {"fin_chg_pct": _margin_chg(tech_df)},
-            "tdcc": _climber_tdcc(con, info["display"]),
+            "tdcc": _climber_tdcc(con, info["display"], tech_df.index[-1]),
             "as_of": str(tech_df.index[-1].date()),
         }
         # 財報基期跨源補欄（climber 沒有這欄，只有 TWSE/TPEx 估值日檔有）→ 見 `_pe_fiscal_quarter`。
@@ -576,15 +596,21 @@ def render(p: dict) -> str:
              + "｜現價為即時（盤中每次執行都會變）")
     L.append("")
     L.append("## 基本資訊")
-    chg = f"{p['chg_pct']:+.2f}%" if p["chg_pct"] is not None else "—"
-    L.append(f"- 現價 {p['price']:,.2f}（{chg}）　來源：{p.get('price_source', '—')}")
-    L.append(f"- 52週高/低 {p['hi_52w']:,.2f} / {p['lo_52w']:,.2f}"
-             + (f"（位置 {p['pos_52w_pct']:.0f}%）" if p["pos_52w_pct"] is not None else "")
-             + f"　〔{p.get('hi_lo_52w_basis', '')}〕")
-    if p["market_cap"]:
+    price_s = f"{p['price']:,.2f}" if p.get("price") is not None else "—"
+    chg = f"{p['chg_pct']:+.2f}%" if p.get("chg_pct") is not None else "—"
+    L.append(f"- 現價 {price_s}（{chg}）　來源：{p.get('price_source') or '—'}")
+    hi_s = f"{p['hi_52w']:,.2f}" if p.get("hi_52w") is not None else "—"
+    lo_s = f"{p['lo_52w']:,.2f}" if p.get("lo_52w") is not None else "—"
+    L.append(f"- 52週高/低 {hi_s} / {lo_s}"
+             + (f"（位置 {p['pos_52w_pct']:.0f}%）" if p.get("pos_52w_pct") is not None else "")
+             + f"　〔{p.get('hi_lo_52w_basis') or ''}〕")
+    if p.get("market_cap"):
+        so_s = (f"{p['shares_outstanding']:,.0f}"
+                if p.get("shares_outstanding") is not None else "—")
         L.append(f"- 市值 {_fmt_money(p['market_cap'], st['turnover_unit'])}"
-                 f"（已發行 {p['shares_outstanding']:,.0f} 股）")
-    L.append(f"- 資料涵蓋 {p['history_from']} 起 {p['bars']:,} 根日線｜技術面來源：{p['tech_source']}")
+                 f"（已發行 {so_s} 股）")
+    bars_s = f"{p['bars']:,}" if p.get("bars") is not None else "—"
+    L.append(f"- 資料涵蓋 {p.get('history_from') or '—'} 起 {bars_s} 根日線｜技術面來源：{p.get('tech_source') or '—'}")
     L.append("")
     L.append("## 短線交易特性〔描述性事實，非預測；門檻為市場慣例分級，未回測〕")
     L.append(f"- 流動性　20日均成交額 {_fmt_money(st['turnover_20d'], st['turnover_unit'])}"
@@ -594,20 +620,26 @@ def render(p: dict) -> str:
                 if st["turnover_unit"] not in ("TWD", "USD") else "　→ —"))
     if st["turnover_rate_pct"] is not None:
         L.append(f"- 週轉率　20日均量 ÷ 已發行股數 = {st['turnover_rate_pct']:.2f}%/日")
-    L.append(f"- 波動度　ATR(14) {st['atr14_pct']:.2f}%/日"
-             f"｜近60日**盤中**振幅 中位 {st['amp_median_pct']:.2f}% / 90分位 {st['amp_p90_pct']:.2f}%")
+    atr_s = f"{st['atr14_pct']:.2f}%/日" if st.get("atr14_pct") is not None else "—"
+    amp_med_s = f"{st['amp_median_pct']:.2f}%" if st.get("amp_median_pct") is not None else "—"
+    amp_p90_s = f"{st['amp_p90_pct']:.2f}%" if st.get("amp_p90_pct") is not None else "—"
+    L.append(f"- 波動度　ATR(14) {atr_s}"
+             f"｜近60日**盤中**振幅 中位 {amp_med_s} / 90分位 {amp_p90_s}")
     # 這兩個數字**不可相減當作跳空幅度**：ATR 是 14 日平均、振幅是 60 日中位數，窗口與
     # 統計量都不同，且振幅右偏（中位 << 90 分位）本就讓均值高於中位。
     # 舊版這裡有一句無條件樣板「ATR 明顯較大＝波動主要在開盤那一跳」，不看任何數字、
     # 對跳空僅 5% 的 6782 也照印，等於用固定文字冒充判讀（2026-08-12 驗收抓到）。
     # 要談跳空就直接看下一行的實測比率。
     L.append("　　　　　（兩者窗口/統計量不同，不可相減；隔夜風險看下一行實測跳空比率）")
-    L.append(f"- 跳空　　近60日開盤跳空 >2% 佔 {st['gap_over_2pct_ratio']*100:.0f}%"
+    gap_s = (f"{st['gap_over_2pct_ratio']*100:.0f}%"
+             if st.get("gap_over_2pct_ratio") is not None else "—")
+    L.append(f"- 跳空　　近60日開盤跳空 >2% 佔 {gap_s}"
              "（停損被跳過去的風險）")
     # 母體一律標 tech_from/tech_bars（分位真正算在 tech_df 上），**不可用 history_from**
     # ——台股 tech_df 來自 climber、Yahoo 只提供價格，兩者長度不同（2026-08-12 驗收抓到
     # 台股顯示「2016 起全史」但實際只有 400 根 ≈1.7 年）。
-    pop = f"母體＝{p['tech_from']} 起 {p['tech_bars']:,} 根"
+    tbars_s = f"{p['tech_bars']:,}" if p.get("tech_bars") is not None else "—"
+    pop = f"母體＝{p.get('tech_from') or '—'} 起 {tbars_s} 根"
     cov = p.get("tech_coverage")
     if cov is not None and cov < 0.9:
         pop += f"，**但涵蓋率僅 {cov*100:.0f}%**（期間有整段缺漏，母體沒有起始日看起來那麼長）"
@@ -615,20 +647,24 @@ def render(p: dict) -> str:
         L.append(f"- **活躍度**　近5日/近60日**成交額**量比 {st['turnover_ratio_5_60']:.2f}x"
                  "　← 判讀「現在活不活」看這個（自己比自己，不受股價成長汙染）")
     if st["turnover_pctile_2y"] is not None:
+        tp_full_s = (f"{st['turnover_pctile']*100:.0f} 分位"
+                     if st.get("turnover_pctile") is not None else "—")
         L.append(f"- 金額位置　5日均成交額：近2年滾動 {st['turnover_pctile_2y']*100:.0f} 分位"
-                 f"｜全史 {st['turnover_pctile']*100:.0f} 分位（{pop}）")
+                 f"｜全史 {tp_full_s}（{pop}）")
         L.append("　　　　　（**全史分位是名目金額的歷史位置，不是活躍度**——名目成交額長期"
                  "成長，2330 分年中位數 2016 38 億→2026 835 億，全史 94 vs 近2年 68 差 25 個"
                  "百分點，那一截是股價成長不是變活躍）")
     if st["vol_pctile"] is not None:
+        vr_s = f"{st['vol_ratio_5_60']:.2f}x" if st.get("vol_ratio_5_60") is not None else "—"
         L.append(f"- 量能　　5日均**股數** {st['vol_pctile']*100:.0f} 分位（{pop}）"
-                 f"｜5日/60日**股數**量比 {st['vol_ratio_5_60']:.2f}x")
+                 f"｜5日/60日**股數**量比 {vr_s}")
         L.append("　　　　　（股數口徑僅供對照 Cow 台股量能維的校準值 AUC 0.648，不可換單位；"
                  "股價長期漲跌會讓股數分位失真，判讀活躍度一律看上面的成交額量比）")
     if st["limit_move_days_60"] is not None:
         L.append(f"- 極端日　近60日單日 ±9.5% 以上 {st['limit_move_days_60']} 天（台股 ±10% 制度）")
     L.append("")
-    L.append(f"## 趨勢（Cow 通用軸）\n- {p['trend']['score']:+d}/±100　{p['trend']['label']}")
+    tr_s = f"{p['trend']['score']:+d}" if p["trend"].get("score") is not None else "—"
+    L.append(f"## 趨勢（Cow 通用軸）\n- {tr_s}/±100　{p['trend'].get('label') or '—'}")
     for d in p["trend"]["detail"]:
         L.append(f"  - {d}")
     for r in p["momentum_rows"]:
@@ -650,39 +686,50 @@ def render(p: dict) -> str:
         r = p["radar"]["high"]
         cap = r.get("reachable_max", 100)
         cap = f"（缺資料，可得≤{cap}）" if cap < 100 else ""
-        L.append(f"- **逃頂 {r['score']}/100{cap}　{r['label']}**")
+        r_score = r["score"] if r.get("score") is not None else "—"
+        L.append(f"- **逃頂 {r_score}/100{cap}　{r.get('label') or '—'}**")
         for k, v in r["dims"].items():
-            L.append(f"  - {k}：{v['score']}/{v['max']} {v['label']}")
-        L.append(f"- {p['radar']['low_note']}")
+            ds = v["score"] if v.get("score") is not None else "—"
+            dm = v["max"] if v.get("max") is not None else "—"
+            L.append(f"  - {k}：{ds}/{dm} {v.get('label') or '—'}")
+        L.append(f"- {p['radar'].get('low_note') or '—'}")
         c = p["chip"]
         v = c["valuation"]
-        # PE 一律連基期一起印。單獨一個 PE 數字，讀者無從判斷它的近四季 EPS 算到哪一季為止，
-        # 而循環股在 EPS 高峰時 PE 最低（那是賣點不是買點）——基期就是拆穿這件事的欄位。
+        # PE 一律連基期一起印（僅當 PE 本身為 None 時不印基期，避免出現「PE —（財報基期 2026Q3）」）。
+        pe_val = v.get("pe")
         fq = v.get("pe_fiscal_quarter")
-        L.append(f"- 籌碼估值截至 {c['as_of']}："
-                 f"PE {v['pe']}（財報基期 {fq or '未知'}）｜PB {v['pb']}｜殖利率 {v['yield']}")
-        if v.get("pe_fiscal_quarter_note"):
+        pe_s = "—" if pe_val is None else f"{pe_val}（財報基期 {fq or '未知'}）"
+        pb_s = "—" if v.get("pb") is None else v["pb"]
+        yld_s = "—" if v.get("yield") is None else v["yield"]
+        L.append(f"- 籌碼估值截至 {c.get('as_of') or '—'}："
+                 f"PE {pe_s}｜PB {pb_s}｜殖利率 {yld_s}")
+        if pe_val is not None and v.get("pe_fiscal_quarter_note"):
             L.append(f"  - {v['pe_fiscal_quarter_note']}")
-        if c["tdcc"]:
-            L.append(f"  - TDCC {c['tdcc']['as_of']}：大戶 {c['tdcc']['major_pct']}%"
-                     f"／散戶 {c['tdcc']['retail_pct']}%")
+        if c.get("tdcc"):
+            td = c["tdcc"]
+            maj_s = f"{td['major_pct']}%" if td.get("major_pct") is not None else "—"
+            ret_s = f"{td['retail_pct']}%" if td.get("retail_pct") is not None else "—"
+            L.append(f"  - TDCC {td.get('as_of') or '—'}：大戶 {maj_s}／散戶 {ret_s}")
     else:
-        L.append(f"## 已回測雷達\n- ⚠ {p['radar_note']}")
+        L.append(f"## 已回測雷達\n- ⚠ {p.get('radar_note') or '—'}")
 
     if rev:
         L.append("")
         L.append("## 月營收〔描述性事實〕")
         # 這個警語不可省略：月營收長得很像可以拿來評分的東西，但端點只給最新一期，
         # 沒有歷史就跑不出回測，加權進分數＝製造虛假的驗證感（CONSTITUTION 8-12）。
-        L.append(f"- ⚠ {rev['limitation']}")
+        L.append(f"- ⚠ {rev.get('limitation') or '—'}")
         unit = st["turnover_unit"]
-        L.append(f"- 資料年月 {rev['data_month']}（出表 {rev['published_at']}，來源 {rev['source']}）"
+        L.append(f"- 資料年月 {rev.get('data_month') or '—'}（出表 {rev.get('published_at') or '—'}，來源 {rev.get('source') or '—'}）"
                  + (f"｜產業別 {rev['industry']}" if rev.get("industry") else ""))
-        L.append(f"- 當月營收 {_fmt_money((rev['revenue_ktwd'] or 0) * 1000, unit)}"
+        rev_amt = _fmt_money(
+            rev["revenue_ktwd"] * 1000 if rev.get("revenue_ktwd") is not None else None, unit)
+        cum_amt = _fmt_money(
+            rev["cum_revenue_ktwd"] * 1000 if rev.get("cum_revenue_ktwd") is not None else None, unit)
+        L.append(f"- 當月營收 {rev_amt}"
                  + (f"｜MoM {rev['mom_pct']:+.2f}%" if rev.get("mom_pct") is not None else "")
                  + (f"｜YoY {rev['yoy_pct']:+.2f}%" if rev.get("yoy_pct") is not None else ""))
-        L.append(f"- 累計營收（年初至 {rev['data_month']}）"
-                 f"{_fmt_money((rev['cum_revenue_ktwd'] or 0) * 1000, unit)}"
+        L.append(f"- 累計營收（年初至 {rev.get('data_month') or '—'}）{cum_amt}"
                  + (f"｜YoY {rev['cum_yoy_pct']:+.2f}%" if rev.get("cum_yoy_pct") is not None else ""))
         # 成長率照抄來源欄位，不由三個金額回推——來源自己算的才是官方口徑。
         L.append("　　　　　（金額原始單位為仟元，此處已換算；成長率為來源官方欄位，非本程式回推）")

@@ -157,7 +157,9 @@ def _maybe_push_tiers(price: float, state: dict) -> None:
 
 
 def _tick_decision_window(price: float, state: dict) -> None:
-    """事件進行中：到里程碑就提醒、滿 24 小時就收尾（每則只推一次；推失敗不前進，下次重送）。"""
+    """事件進行中：到里程碑就提醒、滿 24 小時就收尾（每則只推一次；推失敗不前進，下次重送）。
+
+    price 是當下現價，只寫進文案，不拿來判定。"""
     elapsed_h = (_now() - datetime.fromisoformat(state["defense_event_start"])).total_seconds() / 3600.0
     if elapsed_h >= DEFENSE_DECISION_WINDOW_H:
         print(f"🔒 決策窗屆滿（{elapsed_h:.1f}h ≥ {DEFENSE_DECISION_WINDOW_H}h），推播窗關閉（預設不防守）")
@@ -259,7 +261,7 @@ def _fuse2_line_live() -> str:
         try:
             from core.bottom_floors import fuse2_text
             from scripts.daily_line_notify import get_decision_data
-            be = (get_decision_data() or {}).get("bottom_eval") or {}
+            be = (get_decision_data(with_radars=False) or {}).get("bottom_eval") or {}
             box["text"] = fuse2_text(be.get("prereg_fuse2"))
         except Exception as e:  # noqa: BLE001
             box["error"] = e
@@ -293,6 +295,7 @@ def main() -> None:
     #   下方所有判定與推播都用這個價；回升重新武裝也跟著要求區間最低價站回門檻之上（較保守）。
     check_end = _now()
     window_start = _window_start(state, check_end)
+    spot = price      # 真正的現價，只給文案用；判定一律用 price
     window_low = fetch_window_low(window_start, check_end)
     if window_low is not None:   # 每場都印，加密紀錄才看得出區間最低價有沒有真的抓到
         print(f"取樣區間 {window_start:%m-%d %H:%M}～{check_end:%H:%M} UTC 最低 ${window_low:,.0f}")
@@ -312,7 +315,7 @@ def main() -> None:
             print(f"🛡️  防守事件：BTC ${price:,.0f} 跌到防守線，發送防守警報（三連響）")
             # 以 LINE 為準：只有 Telegram 送到也算失敗——維持武裝、下一小時整組重送
             # （重複一則 Telegram 的代價遠小於全量防守訊息遺失）
-            if (notify_defense_line(price, fuse_line=_fuse2_line_live()) or {}).get("line"):
+            if (notify_defense_line(price, fuse_line=_fuse2_line_live(), spot=spot) or {}).get("line"):
                 state["last_defense_date"] = today
                 state["armed_defense"] = False  # 解除武裝：全量警報只推一次，後續走決策窗提醒
                 state["defense_event_start"] = _now().isoformat(timespec="seconds")
@@ -323,7 +326,7 @@ def main() -> None:
             else:
                 _record_send_failure("防守首響")
         elif window_open:
-            _tick_decision_window(price, state)
+            _tick_decision_window(spot, state)
         else:
             reason = "事件已收尾（回升到重新武裝價才重新武裝）"
             print(f"ℹ️  BTC ${price:,.0f} 在防守線或以下，{reason}，略過。")
@@ -347,7 +350,7 @@ def main() -> None:
             state.pop("prereg_fuse_notified", None)
             print(f"🔄 BTC ${price:,.0f} 回到重新武裝價，防守警報重新武裝。")
         elif window_open:   # 防守線與重新武裝價之間：事件還沒結束，提醒與收尾照時間走（階梯與保險絲不在線上判）
-            _tick_decision_window(price, state)
+            _tick_decision_window(spot, state)
         else:
             print(f"✓ BTC ${price:,.0f}，未觸及防守門檻。")
 

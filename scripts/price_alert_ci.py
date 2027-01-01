@@ -9,7 +9,7 @@ repo 是 public：執行紀錄與 artifact 任何人可看。只要看得出「�
   open   把上一場的 alert_state.json.enc 解回 alert_state.json；解不開（換過金鑰）回傳 3，沒有金鑰或 openssl 回傳 1
   show   在自己的電腦看最近一場的內容：python scripts/price_alert_ci.py show（要 gh 已登入、.env 的 LINE 金鑰與雲端相同）
 
-加密用 openssl（Actions 主機與 Git for Windows 都內建），金鑰＝LINE_CHANNEL_ACCESS_TOKEN，不加 Python 依賴。
+加密用 openssl（Actions 主機與 Git for Windows 都內建），金鑰＝防守專用的 LINE 金鑰，沒設就用日常那把（同 core/secret_id.py），不加 Python 依賴。
 """
 import io
 import json
@@ -22,6 +22,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY_ENV = "LINE_CHANNEL_ACCESS_TOKEN"
+DEFENSE_KEY_ENV = "DEFENSE_LINE_CHANNEL_ACCESS_TOKEN"
 STATE, LOG, PUBLIC = "alert_state.json", "alert_private.log", "alert_public.log"
 STATE_SIZE, LOG_SIZE = 4096, 65536
 KEY_CHANGED = 3
@@ -58,9 +59,14 @@ def _openssl():
     return exe
 
 
+def _key_env():
+    """用哪把金鑰：順序要和 core/secret_id.py 一樣，否則只設防守通道時狀態檔加密不了。"""
+    return DEFENSE_KEY_ENV if os.getenv(DEFENSE_KEY_ENV) else KEY_ENV
+
+
 def _can_crypt():
     exe = _openssl()
-    return bool(os.getenv(KEY_ENV) and exe and os.path.exists(exe))
+    return bool(os.getenv(_key_env()) and exe and os.path.exists(exe))
 
 
 def crypt(data: bytes, decrypt: bool = False):
@@ -68,7 +74,7 @@ def crypt(data: bytes, decrypt: bool = False):
     if not _can_crypt():
         return None
     r = subprocess.run([_openssl(), "enc", "-d" if decrypt else "-e", "-aes-256-cbc", "-salt", "-pbkdf2", "-iter", "200000",
-                        "-pass", "env:" + KEY_ENV], input=data, capture_output=True)
+                        "-pass", "env:" + _key_env()], input=data, capture_output=True)
     return r.stdout if r.returncode == 0 else None
 
 
@@ -137,7 +143,7 @@ def show() -> int:
         data = z.read(name)
         plain = crypt(data, decrypt=True) if name.endswith(".enc") else data
         if plain is None:
-            print("%s 解不開：.env 的 %s 與雲端不同，或找不到 openssl" % (name, KEY_ENV))
+            print("%s 解不開：.env 的 %s 與雲端不同，或找不到 openssl" % (name, _key_env()))
             return 1
         print("── %s\n%s" % (name.replace(".enc", ""), plain.rstrip(b"\0 ").decode("utf-8", "replace")))
     return 0

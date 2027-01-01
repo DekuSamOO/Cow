@@ -61,10 +61,10 @@ def _fingerprint(alp, ladder, card, d3_grid_liq_price) -> str:
     return hashlib.sha256(canon.encode('utf-8')).hexdigest()[:16]
 
 
-def validate_local_schema() -> list:
-    """本地 config_private 對 .example 的 schema 形狀驗證（不比值）。回傳問題清單。"""
+def validate_local_schema(root: str | None = None) -> list:
+    """本地 config_private 對 .example 的 schema 形狀驗證（不比值、不輸出價格數字）。回傳問題清單。"""
     from importlib.machinery import SourceFileLoader
-    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    root = root or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     problems = []
     try:
         cp = SourceFileLoader('_cp_chk', os.path.join(root, 'config_private.py')).load_module()
@@ -81,20 +81,34 @@ def validate_local_schema() -> list:
     if extra:
         problems.append(f'config_private 多出 example 沒有的鍵（example schema 落後？）：{sorted(extra)}')
     if hasattr(cp, 'DEFENSE_LADDER'):
-        widths = {len(r) for r in cp.DEFENSE_LADDER}
-        if widths != {5}:
-            problems.append(f'DEFENSE_LADDER 每列應 5 欄（trig/action/add_btc/liq_after/note），實際 {sorted(widths)}')
+        if not isinstance(cp.DEFENSE_LADDER, (list, tuple)):
+            problems.append('DEFENSE_LADDER 應為 list 或 tuple')
+        else:
+            widths = {len(r) if isinstance(r, (list, tuple)) else -1 for r in cp.DEFENSE_LADDER}
+            if widths != {5}:
+                problems.append(f'DEFENSE_LADDER 每列應 5 欄（trig/action/add_btc/liq_after/note），實際 {sorted(widths)}')
     # 2026-11-20（余力 D 紅隊 D4 No.7）：要防守那台的強平價須低於第 1 階、警報至少高它 20%
+    # 注意：診斷訊息不得印出實際防守價格數字，避免螢幕／日誌外洩私密價位
     liq = getattr(cp, 'LIQ_BASE', None)
-    if liq is not None and getattr(cp, 'DEFENSE_LADDER', None):
-        first = cp.DEFENSE_LADDER[0][0]
+    ladder = getattr(cp, 'DEFENSE_LADDER', None)
+    if (liq is not None and isinstance(ladder, (list, tuple)) and len(ladder) > 0
+            and isinstance(ladder[0], (list, tuple)) and len(ladder[0]) >= 1):
+        first = ladder[0][0]
         alp = getattr(cp, 'ALERT_PRICE_LOW', None)
-        if not (liq < first <= (alp if alp is not None else first)):
-            problems.append(f'LIQ_BASE {liq} 須 < 第 1 階觸發價 {first} ≤ 警報價 {alp}')
-        if alp is not None and alp < liq * 1.2:
-            problems.append(f'警報價 {alp} 距 LIQ_BASE {liq} 不足 20%（新批次強平更高時要改 LIQ_BASE 與階梯）')
-    if hasattr(cp, 'DEFENSE_DECISION_CARD') and len(cp.DEFENSE_DECISION_CARD) < 6:
-        problems.append(f'DEFENSE_DECISION_CARD 應 ≥6 行（含 C-R5 反彈側＋U5-2 預設政策），實際 {len(cp.DEFENSE_DECISION_CARD)}')
+        if (isinstance(liq, (int, float)) and not isinstance(liq, bool)
+                and isinstance(first, (int, float)) and not isinstance(first, bool)
+                and (alp is None or (isinstance(alp, (int, float)) and not isinstance(alp, bool)))):
+            if not (liq < first <= (alp if alp is not None else first)):
+                problems.append('LIQ_BASE 須 < 第 1 階觸發價 ≤ 警報價 ALERT_PRICE_LOW')
+            if alp is not None and alp < liq * 1.2:
+                problems.append('警報價 ALERT_PRICE_LOW 距 LIQ_BASE 不足 20%（新批次強平更高時要改 LIQ_BASE 與階梯）')
+        else:
+            problems.append('LIQ_BASE、第 1 階觸發價與 ALERT_PRICE_LOW 須為數值')
+    if hasattr(cp, 'DEFENSE_DECISION_CARD'):
+        if not isinstance(cp.DEFENSE_DECISION_CARD, (list, tuple)):
+            problems.append('DEFENSE_DECISION_CARD 應為 list 或 tuple')
+        elif len(cp.DEFENSE_DECISION_CARD) < 6:
+            problems.append(f'DEFENSE_DECISION_CARD 應 ≥6 行（含 C-R5 反彈側＋U5-2 預設政策），實際 {len(cp.DEFENSE_DECISION_CARD)}')
     return problems
 
 
@@ -104,21 +118,22 @@ def main() -> None:
                     help='指紋改推 LINE（Actions 用；公開 log 不落指紋）')
     args = ap.parse_args()
 
-    fp = defense_fingerprint()
     source = 'DEFENSE_CONFIG_JSON (secret)' if os.getenv('DEFENSE_CONFIG_JSON') else 'config_private.py (local)'
 
     if args.push:
-        from service.notification.core import _send_line_message
+        # 走防守通道（未設 DEFENSE_LINE_* 時自動退回日常通道），順便驗到防守通道本身通不通
+        fp = defense_fingerprint()
+        from service.notification.core import _send_defense_line_message
         from service.notification.builders import build_text_card_flex
         text = (f'🔐 防守 config 同步驗證\n來源: {source}\n指紋: {fp}\n'
                 f'（與本地 defense_config_check.py 輸出比對，一致＝三處同步）')
         ok = False
         try:   # 2026-11-20 改 Flex；失敗退回純文字
-            ok = _send_line_message([build_text_card_flex(text, 'system')])
+            ok = _send_defense_line_message([build_text_card_flex(text, 'system')])
         except Exception as e:  # noqa: BLE001
             print(f'Flex 建構失敗，改送純文字：{e}')
         if not ok:
-            ok = _send_line_message([{'type': 'text', 'text': text}])
+            ok = _send_defense_line_message([{'type': 'text', 'text': text}])
         print(f'指紋已推 LINE: {ok}（log 不落指紋）')
         sys.exit(0 if ok else 1)
 
@@ -127,8 +142,9 @@ def main() -> None:
     if problems:
         for p in problems:
             print(f'  ⚠ {p}')
-    else:
-        print('  schema 驗證: OK（attrs/階梯形狀/卡行數 與 example 一致）')
+        sys.exit(1)
+    print('  schema 驗證: OK（attrs/階梯形狀/卡行數 與 example 一致）')
+    fp = defense_fingerprint()
     print(f'指紋: {fp}')
 
 

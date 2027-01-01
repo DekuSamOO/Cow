@@ -21,8 +21,11 @@ watch_plan.json 放 repo 根目錄、**必須在 .gitignore**（Cow 為公開 re
 import dataclasses
 import datetime
 import json
+import math
 import os
 from typing import Optional, Tuple, Dict, List
+
+from service.ohlc_universal import classify_symbol
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PLAN_PATH = os.path.join(_REPO_ROOT, "watch_plan.json")
@@ -65,14 +68,54 @@ class TradePlan:
         return (today or datetime.date.today()) > self.valid_until
 
 
+def plan_key(sym: str) -> str:
+    """watch_plan.json 的代號鍵正規化為標準 display 大寫（如 2330.TW → 2330、BTC-USD → BTCUSDT）。
+    classify_symbol 無法識別的代號退回大寫，不阻斷載入。"""
+    s = (sym if isinstance(sym, str) else str(sym or "")).strip()
+    if not s:
+        return ""
+    try:
+        return classify_symbol(s)["display"].upper()
+    except ValueError:
+        return s.upper()
+
+
+_plan_key = plan_key
+
+
+def _as_pos_float(v, field: str) -> float:
+    if isinstance(v, bool):
+        raise TypeError(f"{field} 不可為布林值")
+    f = float(v)
+    if not math.isfinite(f) or f <= 0:
+        raise ValueError(f"{field} 須為正數（收到 {v!r}）")
+    return f
+
+
 def _parse_one(symbol: str, raw: dict) -> TradePlan:
     """單一代號計畫解析＋驗證；不合法拋 ValueError（訊息含代號，供 load_plans 收集）。"""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{symbol}: 計畫內容須為物件（收到 {type(raw).__name__}）")
     try:
         direction = str(raw["direction"]).lower()
         entry = raw["entry"]
-        entry_low, entry_high = float(min(entry)), float(max(entry))
-        stop = float(raw["stop"])
-        targets = tuple(float(t) for t in raw.get("targets", []))
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            raise ValueError("entry 須為長度 2 的 list 或 tuple")
+        e0, e1 = _as_pos_float(entry[0], "entry"), _as_pos_float(entry[1], "entry")
+        entry_low, entry_high = min(e0, e1), max(e0, e1)
+        stop = _as_pos_float(raw["stop"], "stop")
+        raw_targets = raw.get("targets", [])
+        if raw_targets is None:
+            raw_targets = []
+        if not isinstance(raw_targets, (list, tuple)):
+            raise TypeError("targets 須為 list 或 tuple")
+        targets = tuple(_as_pos_float(t, "targets") for t in raw_targets)
+        raw_size = raw.get("size_pct")
+        if isinstance(raw_size, bool):
+            raise TypeError("size_pct 不可為布林值")
+        size_pct = float(raw_size) if raw_size is not None else None
+        if size_pct is not None and not math.isfinite(size_pct):
+            raise ValueError("size_pct 須為有限數值")
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{symbol}: 欄位缺漏或型別錯誤（{e}）") from e
     if direction not in ("long", "short"):
@@ -96,9 +139,13 @@ def _parse_one(symbol: str, raw: dict) -> TradePlan:
         except ValueError as e:
             raise ValueError(f"{symbol}: valid_until 須為 YYYY-MM-DD") from e
 
-    return TradePlan(symbol=symbol.upper(), direction=direction,
+    key = plan_key(symbol)
+    if not key:
+        raise ValueError(f"{symbol!r}: 代號不可為空")
+
+    return TradePlan(symbol=key, direction=direction,
                      entry_low=entry_low, entry_high=entry_high, stop=stop, targets=targets,
-                     size_pct=(float(raw["size_pct"]) if raw.get("size_pct") is not None else None),
+                     size_pct=size_pct,
                      valid_until=valid_until, note=str(raw.get("note", "")))
 
 
@@ -119,11 +166,23 @@ def load_plans(path: Optional[str] = None) -> Tuple[Dict[str, TradePlan], List[s
     if not isinstance(data, dict):
         return {}, [f"watch_plan.json 頂層須為物件 {{代號: 計畫}}（收到 {type(data).__name__}）"]
     plans, errors = {}, []
+    seen: Dict[str, str] = {}
     for sym, raw in data.items():
+        key = plan_key(sym)
+        if key and key in plans:
+            errors.append(f"{sym}: 與 {seen[key]} 重複定義同一標的（{key}），僅採用第一筆")
+            continue
+        is_dup_after_bad = bool(key and key in seen)
+        if key and key not in seen:
+            seen[key] = sym
         try:
-            plans[sym.upper()] = _parse_one(sym, raw)
+            plan = _parse_one(sym, raw)
         except ValueError as e:
             errors.append(str(e))
+            continue
+        if is_dup_after_bad:
+            errors.append(f"{sym}: 與 {seen[key]} 重複定義同一標的（{key}），因前筆無效改採本筆")
+        plans[plan.symbol] = plan
     return plans, errors
 
 
@@ -142,7 +201,7 @@ def load_plans_cached(path: Optional[str] = None) -> Tuple[Dict[str, TradePlan],
 
 def get_plan(symbol: str, path: Optional[str] = None) -> Optional[TradePlan]:
     plans, _ = load_plans_cached(path)
-    return plans.get((symbol or "").upper())
+    return plans.get(plan_key(symbol))
 
 
 def _pct(level: float, price: float) -> str:

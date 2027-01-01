@@ -39,13 +39,14 @@ from core.indicators import calculate_technical_indicators           # noqa: E40
 from core.trend_direction import compute_trend_score                 # noqa: E402
 from core.relative_high_tw import compute_relative_high_tw           # noqa: E402
 from core.action_ensemble import compute_composite_action            # noqa: E402
-from tw_dim_backtest import _SURVIVOR_NOTE_TW                        # noqa: E402
+from tw_dim_backtest import (                                        # noqa: E402
+    label_end_dates, split_time_periods, _SPLIT, _HOLDOUT, _SURVIVOR_NOTE_TW,
+)
 
 # S-3（2026-07-06）：改相對路徑，假設 tw_stock_climber 與 Cow 為同層 sibling repo；
 # 可用環境變數 TW_CLIMBER_DB 覆蓋（非 sibling 佈局時）。
 _CLIMBER_DB = os.getenv("TW_CLIMBER_DB") or os.path.normpath(
     os.path.join(_ROOT, "..", "tw_stock_climber", "db", "twse_official_data.db"))
-_SPLIT = "2024-01-01"
 _WARMUP = 260     # SMA_200(200) + 緩衝，足夠 divergence lookback=120 / vol_pctile 需 60+VOL_WINDOW-1 根
 _FWD = (20, 60)   # 前瞻報酬窗（交易日）
 _TDCC_LAG_DAYS = 7   # 集保資料日（週五）到查得到的保守延遲；公布前的日子只能用再前一週
@@ -67,7 +68,7 @@ def _load_stock_df(con, stock_id: str, min_date: str) -> pd.DataFrame:
     dq = pd.read_sql_query(
         "SELECT Date, Open, High, Low, Close, Adj_Close, Volume, PE, PB, "
         "Total_Inst_BuySell, Margin_Balance FROM daily_quotes "
-        "WHERE Stock_ID = ? AND Date >= ? ORDER BY Date",
+        "WHERE Stock_ID = ? AND Date >= ? AND Close IS NOT NULL ORDER BY Date",
         con, params=[stock_id, min_date])
     if len(dq) < _WARMUP + max(_FWD) + 10:
         return None
@@ -90,6 +91,10 @@ def _load_stock_df(con, stock_id: str, min_date: str) -> pd.DataFrame:
     df["price"] = dq["Adj_Close"].fillna(dq["Close"]).astype(float)
     for n in _FWD:
         df[f"fwd_{n}"] = df["price"].shift(-n) / df["price"] - 1
+    # 抽樣前先算最長前瞻窗截止日，避免每 sample_every 日抽樣後 shift 位移倍增
+    df["label_end"] = label_end_dates(
+        df.assign(Stock_ID=stock_id), group_col="Stock_ID",
+        fwd_days=max(_FWD), date_col=None)
     return df
 
 
@@ -117,12 +122,47 @@ def _chip_at(df: pd.DataFrame, pos: int) -> dict:
     }
 
 
+def evaluate_position_splits(
+    res: pd.DataFrame,
+    *,
+    split: str = _SPLIT,
+    holdout: str = _HOLDOUT,
+    eval_holdout: bool = False,
+) -> dict:
+    """複用 tw_dim_backtest 的 split_time_periods 做三段隔離；holdout 預設封存。
+
+    res 必須已有抽樣前算好的 label_end。label_end 是空值＝最長前瞻窗超出資料尾端，
+    但較短的 fwd_20 可能有值且跨過切點，所以 train／select 一律剔除。"""
+    work = res.copy()
+    date_col = "date" if "date" in work.columns else "Date"
+    splits = split_time_periods(
+        work, split=split, holdout=holdout, date_col=date_col, end_col="label_end")
+    for key in ("train", "select"):
+        splits[key] = splits[key][splits[key]["label_end"].notna()]
+    active_keys = ["train", "select"] + (["holdout"] if eval_holdout else [])
+    tables = {}
+    for key in active_keys:
+        frame = splits[key]
+        if frame.empty:
+            tables[key] = pd.DataFrame(columns=[
+                "pos_mid", "n", "fwd20_mean", "fwd20_med", "fwd60_mean", "fwd60_med"])
+        else:
+            tables[key] = frame.groupby("action_key").agg(
+                pos_mid=("pos_mid", "first"), n=("action_key", "size"),
+                fwd20_mean=("fwd_20", "mean"), fwd20_med=("fwd_20", "median"),
+                fwd60_mean=("fwd_60", "mean"), fwd60_med=("fwd_60", "median"),
+            ).sort_values("pos_mid")
+    return {"splits": splits, "tables": tables}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-stocks", type=int, default=200)
     ap.add_argument("--min-date", default="2016-01-01")
     ap.add_argument("--sample-every", type=int, default=5, help="每 N 個交易日取一次樣（降自相關）")
     ap.add_argument("--split", default=_SPLIT)
+    ap.add_argument("--holdout", default=_HOLDOUT)
+    ap.add_argument("--eval-holdout", action="store_true", help="解封單次驗證集（定案前勿開）")
     ap.add_argument("--db", default=_CLIMBER_DB)
     args = ap.parse_args()
 
@@ -156,7 +196,8 @@ def main():
             if act is None:
                 continue
             rec = {
-                "stock": sid, "date": df.index[pos], "action_key": act["action_key"],
+                "stock": sid, "date": df.index[pos], "label_end": row["label_end"],
+                "action_key": act["action_key"],
                 "pos_low": act["pos_low"], "pos_high": act["pos_high"],
                 "pos_mid": (act["pos_low"] + act["pos_high"]) / 2,
             }
@@ -193,10 +234,15 @@ def main():
                   f"（+1=完全單調遞增、0=無關、-1=完全反向）")
         print()
 
-    train = res[res["date"] < args.split]
-    test = res[res["date"] >= args.split]
-    _report(train, f"IN-SAMPLE（<{args.split}）")
-    _report(test, f"OUT-OF-SAMPLE（≥{args.split}）")
+    ev = evaluate_position_splits(
+        res, split=args.split, holdout=args.holdout, eval_holdout=args.eval_holdout)
+    splits = ev["splits"]
+    _report(splits["train"], f"IN-SAMPLE 訓練／篩選集（<{args.split}）")
+    _report(splits["select"], f"啟發／選模集（{args.split}~<{args.holdout}，已多輪選模，非未見 OOS）")
+    if args.eval_holdout:
+        _report(splits["holdout"], f"HOLD-OUT 未見單次驗證集（≥{args.holdout}）")
+    else:
+        print(f"🔒 hold-out（≥{args.holdout}，{len(splits['holdout']):,} 列）預設封存不印；定案後加 --eval-holdout 單次驗證。")
     print("判讀：桶級等級相關趨近 +1 → 現行倉位階梯方向站得住腳（可考慮把 TW 這邊的「未擬合」")
     print("      轉為「已用代表性樣本驗證方向」；接近 0 或負值 → 維持「未擬合」標籤誠實反映現況。")
     print("⚠️ 本腳本為代表性子集起手驗證，非全市場定論；action_key 分桶樣本數不均可能影響穩健度。")

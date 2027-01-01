@@ -43,7 +43,7 @@ from service.ohlc_universal import (classify_symbol, dividend_adjusted, fetch_oh
 # W-7（2026-07-06）：畫框/面板/等待 helper 改吃 core/term_ui（單一真實來源），
 # 不再綁死 BTC_WATCH 內部私名——BTC_WATCH 整形不會再靜默破 watcher。
 from core.momentum import momentum_ref_rows                             # noqa: E402
-from core.watch_plan import load_plans_cached, plan_panel_rows  # noqa: E402
+from core.watch_plan import load_plans_cached, plan_key as _plan_key, plan_panel_rows  # noqa: E402
 from core.watch_alerts import (check_price_events, check_signal_change,   # noqa: E402
                                banner_rows, notify_beep, journal_append, journal_record)
 from core.risk import atr_risk_rows as _atr_risk_rows                    # noqa: E402
@@ -109,17 +109,6 @@ def _merge_chip(prev, prev_dates, new, today):
     if no_daily:
         out["as_of"] = max((d for k, d in carried if k != "tdcc"), default=None)
     return out, dates, carried
-
-
-def _plan_key(sym: str) -> str:
-    """watch_plan.json 的 key → 與 `self.display.upper()` 同語彙的比對鍵。
-    使用者可能寫別名（`2330.TW`、`BTC-USD`、`ETHUSD`），只做 upper 會與輸入代號 `2330` 對不上：
-    前景漏顯示計畫、背景把本標的當他檔重複抓價、日誌快照被丟掉（2026-12-02 異族審查 No.5）。
-    classify_symbol 判不出來的 key 退回 upper，不擋（壞 key 由背景巡檢略過）。"""
-    try:
-        return classify_symbol(sym)["display"].upper()
-    except ValueError:
-        return (sym or "").upper()
 
 
 def _is_transient_fetch_error(e: BaseException) -> bool:
@@ -398,7 +387,14 @@ class UniversalMonitor:
         self._bg_ts = time.time()
         target = self._alert_state if pending is None else pending
         events = []
-        others = [(s, p) for s, p in plans_all.items() if _plan_key(s) != sym_key]
+        seen_keys = {sym_key}
+        others = []
+        for s, p in plans_all.items():
+            k = _plan_key(s)
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            others.append((s, p))
         for sym, p in others[:self.BG_QUOTE_MAX]:
             key = _plan_key(sym)
             try:

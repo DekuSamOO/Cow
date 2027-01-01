@@ -40,7 +40,8 @@ def load_raw(db_path: str, min_date: str):
             "SELECT Date, Stock_ID, Open, High, Low, Close, Adj_Close, Volume, PE, PB, "
             "Foreign_BuySell, Trust_BuySell, Dealer_BuySell, Total_Inst_BuySell, "
             "Margin_Balance, Short_Balance FROM daily_quotes "
-            "WHERE Date >= ? ORDER BY Stock_ID, Date", con, params=[min_date])
+            "WHERE Date >= ? AND Close IS NOT NULL ORDER BY Stock_ID, Date",
+            con, params=[min_date])
         tdcc = pd.read_sql_query(
             "SELECT Date AS tdcc_date, Stock_ID, major_pct, mid_pct, retail_pct, "
             "major_lots, mid_lots, retail_lots FROM tdcc_holding "
@@ -51,8 +52,18 @@ def load_raw(db_path: str, min_date: str):
 
 
 def build(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
+    # 先剔除無收盤價的非交易列
+    dq = dq[dq["Close"].notna()].copy()
     dq["Date"] = pd.to_datetime(dq["Date"])
     dq["price"] = dq["Adj_Close"].fillna(dq["Close"])
+    dq = dq[dq["price"].notna()].copy()
+    if dq.empty:
+        return pd.DataFrame(columns=[
+            "Date", "Stock_ID", "price", "fwd_ret", "Open", "High", "Low", "Close",
+            "Volume", "PE", "PB", "Foreign_BuySell", "Trust_BuySell", "Dealer_BuySell",
+            "Total_Inst_BuySell", "Margin_Balance", "Short_Balance",
+            "major_pct", "mid_pct", "retail_pct", "major_lots", "mid_lots", "retail_lots",
+            "tdcc_lag_days"])
     g = dq.groupby("Stock_ID", sort=False)
     dq["fwd_ret"] = g["price"].shift(-_FWD_DAYS) / dq["price"] - 1
 

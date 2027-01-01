@@ -59,7 +59,12 @@ def streak(s: pd.Series) -> pd.Series:
 
 
 def build_variants(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.sort_values(["Stock_ID", "Date"]).copy()
+    # 先剔除無收盤價的非交易列，再算報酬、波動率與滾動均量
+    if "Close" in df.columns:
+        ok = df["Close"].notna() & (df["price"].notna() if "price" in df.columns else True)
+    else:
+        ok = df["price"].notna()
+    df = df[ok].sort_values(["Stock_ID", "Date"]).copy()
     g = df.groupby("Stock_ID", sort=False)
 
     # 共用：近20日均量、流通量正規化基準
@@ -135,6 +140,11 @@ def evaluate_variants(
 ) -> dict:
     """離線可測入口：在無前視決策母體＋波動標準化門檻下評估各變體，並另產去重 swing 輔助診斷。"""
     variants = variants if variants is not None else _VARIANTS
+    if "Close" in df.columns:
+        ok = df["Close"].notna() & (df["price"].notna() if "price" in df.columns else True)
+        df = df[ok]
+    elif "price" in df.columns:
+        df = df[df["price"].notna()]
     work = df.sort_values(["Stock_ID", "Date"]).copy()
     work["Date"] = pd.to_datetime(work["Date"])
     work["real_low"], work["real_high"], work["vol_thr"] = vol_event_labels(

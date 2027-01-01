@@ -39,7 +39,8 @@ def load_panel(db_path: str, min_date: str) -> pd.DataFrame:
         dq = pd.read_sql_query(
             "SELECT Date, Stock_ID, Close, Adj_Close, Volume, PE, PB, "
             "Total_Inst_BuySell, Margin_Balance FROM daily_quotes "
-            "WHERE Date >= ? ORDER BY Stock_ID, Date", con, params=[min_date])
+            "WHERE Date >= ? AND Close IS NOT NULL ORDER BY Stock_ID, Date",
+            con, params=[min_date])
         tdcc = pd.read_sql_query(
             "SELECT Date AS tdcc_date, Stock_ID, major_pct, retail_pct "
             "FROM tdcc_holding WHERE major_pct > 0 ORDER BY Stock_ID, Date", con)
@@ -49,8 +50,15 @@ def load_panel(db_path: str, min_date: str) -> pd.DataFrame:
 
 
 def build_features(dq: pd.DataFrame, tdcc: pd.DataFrame) -> pd.DataFrame:
+    # 先剔除無收盤價的非交易列，避免停牌空值污染滾動均量與報酬
+    dq = dq[dq["Close"].notna()].copy()
     dq["Date"] = pd.to_datetime(dq["Date"])
     dq["price"] = dq["Adj_Close"].fillna(dq["Close"])
+    dq = dq[dq["price"].notna()].copy()
+    if dq.empty:
+        return pd.DataFrame(columns=[
+            "Date", "Stock_ID", "price", "fwd_ret", "PE", "PB",
+            "fin_chg_pct", "inst_ratio", "major_pct", "retail_pct", "tdcc_lag_days"])
     g = dq.groupby("Stock_ID", sort=False)
     # forward 60d 報酬
     dq["fwd_ret"] = g["price"].shift(-_FWD_DAYS) / dq["price"] - 1

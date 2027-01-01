@@ -123,7 +123,7 @@ def test_fuse2_fetch_has_a_time_limit(monkeypatch):
     """取數卡住時照推警報、寫「無法判定」；真的跑一次腳本結尾，確認不會等卡住的執行緒。"""
     code = ("import sys, time, types\n"
             "m = types.ModuleType('scripts.daily_line_notify')\n"
-            "def slow():\n    from concurrent.futures import ThreadPoolExecutor\n    ThreadPoolExecutor(1).submit(time.sleep, 30).result()\n"
+            "def slow(**k):\n    from concurrent.futures import ThreadPoolExecutor\n    ThreadPoolExecutor(1).submit(time.sleep, 30).result()\n"
             "m.get_decision_data = slow\nsys.modules['scripts.daily_line_notify'] = m\n"
             "import scripts.price_alert as pa\npa.FUSE2_TIMEOUT_SEC = 0.5\n"
             "pa.main = lambda: print(pa._fuse2_line_live())\npa._run_and_exit()\n")

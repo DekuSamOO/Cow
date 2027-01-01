@@ -451,9 +451,10 @@ def build_action_alert_flex(data, prev_label=None):
     body = [
         {"type": "text", "text": f"{prev_label or '—'}  →  {action}",
          "weight": "bold", "size": "md", "wrap": True, "color": color},
-        {"type": "text", "text": data.get("composite_detail", ""),
-         "size": "sm", "color": "#555555", "wrap": True, "margin": "sm"},
     ]
+    if data.get("composite_detail"):       # LINE 拒收空字串 text，整張卡會送不出去
+        body.append({"type": "text", "text": data["composite_detail"],
+                     "size": "sm", "color": "#555555", "wrap": True, "margin": "sm"})
     if pos:
         body.append({"type": "text", "text": pos, "size": "xs", "color": "#999999", "margin": "sm"})
     if data.get("composite_note"):
@@ -645,8 +646,8 @@ def _build_score_box(s, left_flex):
                 {"type": "box", "layout": "vertical", "flex": 7, "contents": [
                     {"type": "text", "text": s["cycle_name"], "color": s["cycle_color"],
                      "weight": "bold", "size": "md"},
-                    {"type": "text", "text": s["cycle_advice"], "color": "#666666",
-                     "size": "xs", "wrap": True},
+                    *([{"type": "text", "text": s["cycle_advice"], "color": "#666666",
+                        "size": "xs", "wrap": True}] if s["cycle_advice"] else []),      # 空字串 LINE 會整張退件
                 ]},
                 {"type": "box", "layout": "vertical", "flex": 3, "alignItems": "flex-end", "contents": [
                     {"type": "text", "text": f"{s['cycle_score']:+d}", "color": s["cycle_color"],
@@ -1015,7 +1016,7 @@ def _defense_stage_box(i, trig, action, add_btc, liq_after, note, hit):
             "contents": contents}
 
 
-def build_defense_flex(price, now_str=None, fuse_line=None):
+def build_defense_flex(price, now_str=None, fuse_line=None, spot=None):
     """防守警報 LINE Flex（2026-11-13；取代純文字首響，文字版 build_defense_message 仍供 Telegram／測試）。
 
     數字一律由 config.DEFENSE_LADDER／ALERT_PRICE_LOW／DEFENSE_DECISION_CARD 動態組裝，
@@ -1030,12 +1031,15 @@ def build_defense_flex(price, now_str=None, fuse_line=None):
         {"type": "box", "layout": "horizontal", "contents": [
             {"type": "text", "text": "現價", "size": "sm", "color": "#888888",
              "gravity": "bottom", "flex": 0},
-            {"type": "text", "text": f"${price:,.0f}", "size": "xxl", "weight": "bold",
+            {"type": "text", "text": f"${price if spot is None else spot:,.0f}", "size": "xxl", "weight": "bold",
              "color": _DEFENSE_RED, "align": "end"},
         ]},
         {"type": "text", "text": f"已觸及 {n_hit}／{len(DEFENSE_LADDER)} 階", "size": "xs",
          "color": "#888888", "align": "end"},
     ]
+    if spot is not None and spot != price:
+        body.append({"type": "text", "text": f"上次檢查以來最低 ${price:,.0f}，以最低價判定", "size": "xs",
+                     "color": _DEFENSE_RED, "align": "end", "wrap": True})
     if fuse_line:   # PREREG 保險絲②當場讀值（2026-12-01 使用者拍板 3A）：亮＝一律不注資，放最上面
         body.append({"type": "text", "text": fuse_line, "size": "sm", "weight": "bold", "wrap": True,
                      "color": _DEFENSE_RED if "亮：" in fuse_line else "#555555", "margin": "md"})

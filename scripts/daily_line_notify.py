@@ -98,7 +98,8 @@ def week_price_stats(df, price, today=None) -> dict:
             "week_change_pct": (price / float(before.iloc[-1]) - 1) * 100}
 
 
-def get_decision_data():
+def get_decision_data(with_radars: bool = True):
+    """with_radars=False：不算波段與四季雷達（少抓 F&G、ETF、FRED）。只要底部估值時用，免得被無關的來源拖到逾時。"""
     summary = {
         # current_price 取不到就是 None，不可用 0：0 會被當成「跌破強平緩衝」等真的低價去判定
         "price": "N/A", "current_price": None,
@@ -358,7 +359,8 @@ def get_decision_data():
 
             # ── 波段雷達（逃頂＋抄底）＋四季雷達頂錨（同源 core/relative_high + relative_low）──
             try:
-                summary.update(_compute_radars(btc_df, curr, latest_funding, current_price))
+                if with_radars:
+                    summary.update(_compute_radars(btc_df, curr, latest_funding, current_price))
             except Exception as _ee:
                 print(f"[WARN] radar score: {_ee}")
 
@@ -1008,6 +1010,11 @@ def maybe_send_leverage_window_alert(data: dict, dry_run: bool = False) -> None:
             "AHR999 是舊值，本場不判定成立／解除與批次。",
             dry_run=dry_run)
         return
+    # 寬限時段（UTC 換日後、collector 還沒 push）拿到的是前天那根，前一場已經算過一個訊號日；
+    # 今天日期又是新的，照跑會把同一根日線算成兩天。不告警也不判定，等當天後面的場次。
+    if _lag is not None and _lag > 1:
+        print("OK 低檔加碼：今天的收完日線還沒更新，本場不計訊號日，等下一場。")
+        return
     _clear_data_gap_flag("leverage", dry_run=dry_run)
 
     # 新週期重置（2026-12-01）：D3 確認後 cycle ATH 換新＝已進下一輪，舊旗標不得讓本輪哨兵靜音。
@@ -1248,6 +1255,8 @@ def maybe_send_bear_bottom_confirm_alert(data: dict, dry_run: bool = False) -> N
     _st = _load_escape_state()
     _cl = _st.get("d3_confirmed_low")
     if _st.get("d3_confirmed") and _cl and judge < float(_cl):
+        if _state_chain_broken("熊市結束誤報重置", dry_run=dry_run):
+            return          # 舊狀態裡的旗標可能早就清過了
         if dry_run:
             print(f"[dry-run] 熊市結束誤報重置：收盤 {judge:,.0f} < 確認時低點 {float(_cl):,.0f}（未發送）")
             return
@@ -1532,6 +1541,9 @@ def maybe_send_d3_grid_buffer_alert(data: dict, dry_run: bool = False) -> None:
         "完整規則：vault Literature Note/01 Crypto/1a BTC部位SOP.md 情境二 F-2",
         "註：這是提醒不是自動執行，注資與回填仍是人工動作。",
     ]
+    # 強平警報寧可重複也不擋；但動作「只注一次」，狀態不可靠時要講明可能推過了
+    if _state_chain_broken("熊市結束網格緩衝", dry_run=dry_run, private=True):
+        lines[1:1] = ["⚠️ 哨兵狀態不可靠，這則可能以前推過：已經平馬丁注資過就不要再做一次。", ""]
     if dry_run:
         print("[dry-run] 熊市結束網格緩衝：" + lines[0] + "（未發送）")
         return

@@ -155,22 +155,31 @@ class WalkForwardBacktester:
         ema20 = bt_df['EMA_20'].ffill().values
         dist_pct = np.where(ema20 > 0, (close / ema20 - 1) * 100, np.nan)
 
+        # 指標一律在「全史」df 上算好再切回測區間：區間前段才有完整暖機，
+        # 不會吃掉起點後 atr_period 天的交易，也不會用不足 20 日的均量。
+        # 全史本身不足時指標為 NaN → 不進場。
         # ATR（供停損/目標 + Chandelier 用）
         high = bt_df['high'].values
         low = bt_df['low'].values
-        prev_close = np.concatenate([[close[0]], close[:-1]])
-        tr = np.maximum(
-            high - low,
-            np.maximum(np.abs(high - prev_close), np.abs(low - prev_close))
+        close_full = df['close'].values
+        high_full = df['high'].values
+        low_full = df['low'].values
+        prev_close_full = np.concatenate([[close_full[0]], close_full[:-1]])
+        tr_full = np.maximum(
+            high_full - low_full,
+            np.maximum(np.abs(high_full - prev_close_full), np.abs(low_full - prev_close_full))
         )
-        atr_series = pd.Series(tr).rolling(atr_period, min_periods=1).mean().values
+        atr_full = pd.Series(tr_full).rolling(atr_period, min_periods=atr_period).mean()
+        atr_series = atr_full.values[mask]
+        prev_atr_series = atr_full.shift(1).values[mask]    # 前一日 ATR（含區間前一天）
 
         # MA20（供 Climax Exit 正乖離判斷）
-        ma20 = bt_df['close'].rolling(20, min_periods=1).mean().values
+        ma20 = df['close'].rolling(20, min_periods=20).mean().values[mask]
 
         # 成交量（供 Climax Exit 爆量判斷）
-        volume = bt_df.get('volume', pd.Series(1, index=bt_df.index)).values
-        vol_ma20 = pd.Series(volume).rolling(20, min_periods=1).mean().values
+        volume_full = df['volume'].values if 'volume' in df.columns else np.ones(len(df))
+        vol_ma20 = pd.Series(volume_full).rolling(20, min_periods=20).mean().values[mask]
+        volume = volume_full[mask]
 
         # 防守線（出場用）
         if exit_ma not in bt_df.columns:
@@ -178,20 +187,21 @@ class WalkForwardBacktester:
         defend_line = bt_df[exit_ma].ffill().values
         open_vals = bt_df['open'].values
 
+        # 訊號在全史上算、shift(1) 後再切區間：起點第一天用的是前一日（區間外）已知資料，無前視
         entry_signal = compute_entry_mask(
-            bt_df,
+            df,
             entry_dist_min_pct=entry_dist_min_pct,
             entry_dist_max_pct=entry_dist_max_pct,
             rsi_min=rsi_min,
             adx_min=adx_min
         ).values
         # 已跌破防守線就不進場（同 swing.py 與即時頁）
-        is_exit_arr = compute_exit_mask(bt_df, exit_ma=exit_ma).values
+        is_exit_arr = compute_exit_mask(df, exit_ma=exit_ma).values
         entry_signal = entry_signal & ~is_exit_arr
-        entry_signal_shifted = np.concatenate([[False], entry_signal[:-1]])  # shift(1)
+        entry_signal_shifted = np.concatenate([[False], entry_signal[:-1]])[mask]  # shift(1)
 
         # 簡化模式出場訊號：對齊 swing.py — 以「昨日收盤 < 防守線」觸發，今日開盤執行
-        exit_signal_shifted = np.concatenate([[False], is_exit_arr[:-1]])  # shift(1)
+        exit_signal_shifted = np.concatenate([[False], is_exit_arr[:-1]])[mask]  # shift(1)
 
         # 迴圈前預解析，避免每日重複字串比對
         use_simple_mode = (exit_mode == "simple")
@@ -214,13 +224,12 @@ class WalkForwardBacktester:
             cur_low = low[i]
             date_str = date.strftime('%Y-%m-%d')
 
-            if i < atr_period:
-                continue  # 跳過 ATR 未計算的早期日期
-
             if not in_trade:
                 # ── 進場掃描（每 scan_freq 天）──
                 if day_num % scan_freq != 0 or not entry_signal_shifted[i]:
                     continue
+                if np.isnan(prev_atr_series[i]):
+                    continue  # 全史 ATR 還沒算出來（歷史不足）→ 不進場
                 # 進場執行：次日開盤（訊號昨日收盤確認，今日開盤下單，對齊 swing.py）
                 friction_in = DEFAULT_FEE_RATE + DEFAULT_SLIPPAGE_RATE
                 entry_price_net = open_vals[i] * (1.0 + friction_in)
@@ -238,7 +247,7 @@ class WalkForwardBacktester:
 
                 # ATR 停損/目標以「進場開盤價＋前一日 ATR」計算：開盤下單當下只看得到這些，
                 # 進場日盤中才能拿來觸發（舊版用進場日收盤與當日 ATR，盤中還不存在）
-                prev_atr = atr_series[i - 1]
+                prev_atr = prev_atr_series[i]
                 if prev_atr > 0:
                     trade_stop_loss = open_vals[i] - atr_sl_multiplier * prev_atr
                     trade_target = open_vals[i] + atr_tp_multiplier * prev_atr
@@ -408,10 +417,12 @@ class WalkForwardBacktester:
         sharpe = 0.0
         mdd = 0.0
         equity_daily = self._build_daily_equity(bt_df, trades, initial_capital)
-        daily_rets = equity_daily.pct_change().dropna()
+        # 曲線最前面補期初資金：區間第一天開盤就進場時，當天的損益才算得到（同 swing.py 的 equity_curve）
+        equity_curve = pd.Series([float(initial_capital)] + equity_daily.tolist())
+        daily_rets = equity_curve.pct_change().dropna()
         if len(daily_rets) > 0:
             sharpe = self.sharpe_ratio(daily_rets)
-            mdd = calculate_max_drawdown(equity_daily.values)
+            mdd = calculate_max_drawdown(equity_curve.to_numpy())
 
         # 勝率
         win_trades = [t for t in trades if t['pnl'] > 0]

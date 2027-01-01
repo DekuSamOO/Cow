@@ -102,7 +102,7 @@ def test_undetermined_is_treated_as_lit_everywhere(monkeypatch):
     import scripts.price_alert as pa
     from service.notification.builders import _DEFENSE_RED, build_defense_flex
 
-    def _boom():
+    def _boom(**k):
         raise RuntimeError("x")
     monkeypatch.setattr(dn, "get_decision_data", _boom)
     lines = [fuse2_text(None), fuse2_text(prereg_fuse2([_e("miner_elec", 10_500)], 10_000.0)), pa._fuse2_line_live()]

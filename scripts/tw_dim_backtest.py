@@ -84,6 +84,8 @@ def split_time_periods(
         m_sel = ((ts >= t_split) & (ts < t_hold)).to_numpy()
         m_hold = (ts >= t_hold).to_numpy()
     if end_col is not None:
+        if end_col not in df.columns:   # 不代算：這裡分不出傳進來的是不是已抽樣，抽樣後才算會錯
+            raise KeyError(f"缺 {end_col} 欄：請在抽樣、篩列之前先用 label_end_dates 算好")
         end = pd.to_datetime(df[end_col])
         m_train = m_train & ~(end >= t_split).to_numpy()
         m_sel = m_sel & ~(end >= t_hold).to_numpy()
@@ -143,16 +145,26 @@ def vol_event_labels(
         )
     scale = float(k) * float(np.sqrt(fwd_days))
     sigma_arr = np.full(n, np.nan, dtype=float)
-    p_all = df[price_col].astype(float)
+    p_vals = df[price_col].to_numpy(dtype=float)
+    # 先剔除無收盤價的停牌／非交易列再算日報酬與滾動波動率；無停牌列的股票結果完全不變
+    has_close = (df["Close"].notna().to_numpy() if "Close" in df.columns
+                 else df["close"].notna().to_numpy() if "close" in df.columns
+                 else np.ones(n, dtype=bool))
+    ok_all = np.isfinite(p_vals) & has_close
     if group_col is not None and group_col in df.columns:
         for idxs in df.groupby(group_col, sort=False).indices.values():
-            s = pd.Series(p_all.iloc[idxs].to_numpy(dtype=float))
+            valid_idxs = idxs[ok_all[idxs]]
+            if len(valid_idxs) == 0:
+                continue
+            s = pd.Series(p_vals[valid_idxs], dtype=float)
             ret1 = s.pct_change(fill_method=None)
-            sigma_arr[idxs] = ret1.rolling(vol_win, min_periods=min_periods).std().to_numpy()
+            sigma_arr[valid_idxs] = ret1.rolling(vol_win, min_periods=min_periods).std().to_numpy()
     else:
-        s = pd.Series(p_all.to_numpy(dtype=float))
-        ret1 = s.pct_change(fill_method=None)
-        sigma_arr[:] = ret1.rolling(vol_win, min_periods=min_periods).std().to_numpy()
+        valid_idxs = np.flatnonzero(ok_all)
+        if len(valid_idxs) > 0:
+            s = pd.Series(p_vals[valid_idxs], dtype=float)
+            ret1 = s.pct_change(fill_method=None)
+            sigma_arr[valid_idxs] = ret1.rolling(vol_win, min_periods=min_periods).std().to_numpy()
 
     fin = np.flatnonzero(np.isfinite(sigma_arr))
     pos_idx = fin[sigma_arr[fin] > 0]
@@ -329,6 +341,7 @@ def main():
     if not os.path.exists(_PANEL):
         print(f"[S2] 找不到 panel，先跑 tw_calib_extract.py：{_PANEL}"); sys.exit(1)
     df = pd.read_parquet(_PANEL)
+    df = df[df["price"].notna()].copy()
     df["Date"] = pd.to_datetime(df["Date"])
     df = df.sort_values(["Stock_ID", "Date"])
 
